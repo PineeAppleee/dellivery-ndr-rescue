@@ -360,3 +360,34 @@ def handover_no_reply(language: Language) -> str:
         Language.HI: "उत्तर न मिलने के कारण यह ऑर्डर हमारी ऑपरेशंस टीम को सौंपा जा रहा है।",
         Language.TA: "பதில் இல்லாததால் இந்த ஆர்டர் எங்கள் செயல்பாட்டு குழுவிடம் ஒப்படைக்கப்படுகிறது.",
     }[language]
+
+
+_LANGUAGE_LABELS: dict[Language, str] = {
+    Language.EN: "English",
+    Language.HINGLISH: "Hinglish",
+    Language.HI: "Hindi (हिंदी)",
+    Language.TA: "Tamil (தமிழ்)",
+}
+
+
+def language_switched_reply(language: Language, prompt_text: str) -> str:
+    ack = {
+        Language.EN: "Sure, I've switched to English.",
+        Language.HINGLISH: "Zaroor, maine language Hinglish kar di hai.",
+        Language.HI: "जी ज़रूर, मैंने भाषा हिंदी कर दी है।",
+        Language.TA: "நிச்சயமாக, மொழியைத் தமிழாக மாற்றிவிட்டேன்.",
+    }[language]
+    return f"{ack}\n\n{prompt_text}" if prompt_text else ack
+
+
+def language_not_supported_reply(
+    requested: Language, fallback: Language, allowed: list[str]
+) -> str:
+    names = ", ".join(_LANGUAGE_LABELS[normalize_lang(code)] for code in allowed if code)
+    req_label = _LANGUAGE_LABELS[requested]
+    return {
+        Language.EN: f"Sorry, {req_label} is not enabled for this order. Available languages: {names}.",
+        Language.HINGLISH: f"Maaf kijiye, is order ke liye {req_label} available nahi hai. Available languages: {names}.",
+        Language.HI: f"क्षमा करें, इस ऑर्डर के लिए {req_label} उपलब्ध नहीं है। उपलब्ध भाषाएँ: {names}।",
+        Language.TA: f"மன்னிக்கவும், இந்த ஆர்டருக்கு {req_label} கிடைக்கவில்லை. கிடைக்கும் மொழிகள்: {names}.",
+    }[fallback]

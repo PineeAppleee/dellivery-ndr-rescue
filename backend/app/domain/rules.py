@@ -354,6 +354,187 @@ def is_human_help_request(text: str) -> bool:
     return any(p.search(norm) for p in _HUMAN_HELP_PATTERNS)
 
 
+_LANG_NEGATION_RE = re.compile(
+    r"(?:\b(?:don'?t|do\s+not|cannot|can'?t|not\s+able\s+to|no)\s+"
+    r"(?:understand|know|read|speak|want)\s+"
+    r"(?:english|hinglish|hindi|tamil|en|hi|ta)\b|"
+    r"\b(?:english|hinglish|hindi|tamil)\s+(?:nahi|nahin|samajh\s+nahi)(?:\s+\w+){0,2}|"
+    r"(?:தமிழ்|हिंदी|हिन्दी|अंग्रे[ज़ज]ी|इंग्लिश)\s*(?:समझ\s*नहीं|नहीं\s*आत|புரியவில்லை|தெரியாது))",
+    re.IGNORECASE,
+)
+
+_LANG_NAME_MAP: tuple[tuple[Language, re.Pattern[str]], ...] = (
+    (
+        Language.HINGLISH,
+        re.compile(
+            r"(?:^(?:hinglish)$|"
+            r"\b(?:in|to|into|use|language(?:\s+to|\s+as)?|speak(?:\s+in)?|talk(?:\s+in)?|"
+            r"switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|write(?:\s+in)?|"
+            r"message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|explain(?:\s+in)?|"
+            r"translate(?:\s+to|\s+into|\s+in)?)\s+hinglish\b|"
+            r"\bhinglish\s+(?:mein|me|please|pls|plz|bolo|batao|baat|likho|bhejo|karo|kar\s+do|"
+            r"samjhao|chahiye|language)\b|"
+            r"हिंग्लिश\s*(?:में|भाषा)?|ஹிங்கிலிஷ்)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        Language.HI,
+        re.compile(
+            r"(?:^(?:hindi|hi|हिंदी|हिन्दी)$|"
+            r"\b(?:in|to|into|use|language(?:\s+to|\s+as)?|speak(?:\s+in)?|talk(?:\s+in)?|"
+            r"switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|write(?:\s+in)?|"
+            r"message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|explain(?:\s+in)?|"
+            r"translate(?:\s+to|\s+into|\s+in)?)\s+(?:hindi|hi)\b|"
+            r"\b(?:hindi)\s+(?:mein|me|please|pls|plz|bolo|batao|baat|likho|bhejo|karo|kar\s+do|"
+            r"samjhao|chahiye|language)\b|"
+            r"(?:हिंदी|हिन्दी)\s*(?:में|भाषा|बोल|लिख|बता)|இந்தியில்)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        Language.TA,
+        re.compile(
+            r"(?:^(?:tamil|ta|தமிழ்)$|"
+            r"\b(?:in|to|into|use|language(?:\s+to|\s+as)?|speak(?:\s+in)?|talk(?:\s+in)?|"
+            r"switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|write(?:\s+in)?|"
+            r"message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|explain(?:\s+in)?|"
+            r"translate(?:\s+to|\s+into|\s+in)?)\s+(?:tamil|ta)\b|"
+            r"\b(?:tamil)\s+(?:mein|me|please|pls|plz|bolo|batao|baat|likho|bhejo|karo|kar\s+do|"
+            r"samjhao|chahiye|language|la|pesu|pesunga|sollunga)\b|"
+            r"तमिल\s*में|தமிழில்|தமிழ்\s*(?:மொழி|பேசு|சொல்லு))",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        Language.EN,
+        re.compile(
+            r"(?:^(?:english|en|इंग्लिश|अंग्रे[ज़ज]ी|ஆங்கிலம்)$|"
+            r"\b(?:in|to|into|use|language(?:\s+to|\s+as)?|speak(?:\s+in)?|talk(?:\s+in)?|"
+            r"switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|write(?:\s+in)?|"
+            r"message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|explain(?:\s+in)?|"
+            r"translate(?:\s+to|\s+into|\s+in)?)\s+(?:english|en)\b|"
+            r"\b(?:english)\s+(?:mein|me|please|pls|plz|bolo|batao|baat|likho|bhejo|karo|kar\s+do|"
+            r"samjhao|chahiye|language)\b|"
+            r"(?:अंग्रे[ज़ज]ी|इंग्लिश)\s*(?:में|भाषा|बोल|लिख|बता)|ஆங்கிலத்தில்)",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+_LANG_SWITCH_HINT_RE = re.compile(
+    r"\b(?:change|switch|set|use|talk|speak|reply|chat|write|message|repeat|explain|translate)\b"
+    r"|\blanguage\b|\benglish\b|\bhindi\b|\bhinglish\b|\btamil\b"
+    r"|भाषा|हिंदी|हिन्दी|हिंग्लिश|अंग्रे[ज़ज]ी|इंग्लिश|தமிழ்|தமிழில்|ஆங்கில|இந்தி",
+    re.IGNORECASE,
+)
+
+
+def detect_language_switch_request(text: str) -> Language | None:
+    """Detect an explicit request to switch chat language (en, hinglish, hi, ta)."""
+    raw = (text or "").strip()
+    if not raw or not _LANG_SWITCH_HINT_RE.search(raw):
+        return None
+    # Strip negated mentions like "I don't understand Tamil" before extracting target.
+    cleaned = _LANG_NEGATION_RE.sub(" ", raw)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,!?;:")
+    if not cleaned:
+        return None
+    for lang, pattern in _LANG_NAME_MAP:
+        if pattern.search(cleaned):
+            return lang
+    return None
+
+
+_ENGLISH_MARKERS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "is",
+        "are",
+        "was",
+        "were",
+        "am",
+        "be",
+        "i",
+        "you",
+        "me",
+        "my",
+        "we",
+        "your",
+        "this",
+        "that",
+        "it",
+        "please",
+        "pls",
+        "plz",
+        "change",
+        "switch",
+        "language",
+        "english",
+        "hindi",
+        "tamil",
+        "speak",
+        "talk",
+        "understand",
+        "read",
+        "repeat",
+        "explain",
+        "translate",
+        "help",
+        "can",
+        "could",
+        "would",
+        "should",
+        "will",
+        "do",
+        "does",
+        "did",
+        "don",
+        "dont",
+        "not",
+        "want",
+        "need",
+        "know",
+        "what",
+        "when",
+        "where",
+        "why",
+        "how",
+        "who",
+        "which",
+        "hello",
+        "hey",
+        "hi",
+        "sorry",
+        "thanks",
+        "thank",
+        "deliver",
+        "delivery",
+        "order",
+        "address",
+        "wrong",
+        "tomorrow",
+        "today",
+        "morning",
+        "afternoon",
+        "evening",
+        "cancel",
+        "return",
+        "online",
+        "payment",
+        "cash",
+        "yes",
+        "no",
+        "send",
+        "link",
+        "have",
+        "has",
+    }
+)
+
+
 def detect_script_language(text: str, fallback: Language = Language.EN) -> Language:
     if any("\u0b80" <= ch <= "\u0bff" for ch in text):
         return Language.TA
@@ -403,4 +584,6 @@ def detect_script_language(text: str, fallback: Language = Language.EN) -> Langu
     words = set(low.split())
     if words & hinglish_markers:
         return Language.HINGLISH
+    if fallback != Language.EN and len(words & _ENGLISH_MARKERS) >= 2:
+        return Language.EN
     return fallback

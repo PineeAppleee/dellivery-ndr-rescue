@@ -4,6 +4,8 @@ from datetime import date
 
 from app.domain.rules import (
     can_transition,
+    detect_language_switch_request,
+    detect_script_language,
     is_abusive_message,
     is_clear_confirmation,
     is_discount_or_refund_request,
@@ -13,7 +15,7 @@ from app.domain.rules import (
     validate_reattempt,
     violates_no_promise_policy,
 )
-from app.domain.types import ConversationState
+from app.domain.types import ConversationState, Language
 
 
 def test_reattempt_date_rules_reject_sunday_and_out_of_range() -> None:
@@ -76,3 +78,31 @@ def test_confirmation_and_prompt_injection_and_transitions() -> None:
     assert can_transition(ConversationState.OPEN, ConversationState.AWAITING_CONFIRMATION)
     assert can_transition(ConversationState.WRITING, ConversationState.HUMAN)
     assert not can_transition(ConversationState.OPTED_OUT, ConversationState.OPEN)
+
+
+def test_language_switch_detection_and_english_fallback() -> None:
+    assert (
+        detect_language_switch_request(
+            "I don't understand Tamil, please change language to English"
+        )
+        == Language.EN
+    )
+    assert detect_language_switch_request("Hindi mein bolo") == Language.HI
+    assert detect_language_switch_request("switch to hinglish") == Language.HINGLISH
+    assert detect_language_switch_request("English") == Language.EN
+    assert detect_language_switch_request("हिंदी में बताओ") == Language.HI
+    assert detect_language_switch_request("தமிழில் பேசுங்கள்") == Language.TA
+    assert detect_language_switch_request("Deliver tomorrow morning") is None
+    assert detect_language_switch_request("Yes, correct") is None
+    assert detect_language_switch_request("Please send payment link") is None
+
+    assert (
+        detect_script_language("Please explain what this message says", fallback=Language.TA)
+        == Language.EN
+    )
+    assert detect_script_language("411021", fallback=Language.TA) == Language.TA
+    assert detect_script_language("OK", fallback=Language.HI) == Language.HI
+    assert (
+        detect_script_language("Main ghar pe nahi tha, kal subah theek hai", fallback=Language.TA)
+        == Language.HINGLISH
+    )

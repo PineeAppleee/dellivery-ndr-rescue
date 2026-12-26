@@ -10,11 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_app_settings, get_cipher, get_db, get_llm, get_tms
 from app.config import Settings
-from app.db.models import Conversation, Message, Shipment, Tenant
+from app.db.models import Brand, Conversation, Message, Shipment, Tenant
+from app.domain.types import Language
 from app.integrations.llm import HeuristicProvider, LLMProvider, SmartHybridProvider
 from app.integrations.tms_client import TmsClient
 from app.security import FieldCipher
-from app.services.agent import handle_customer_message
+from app.services.agent import handle_customer_message, switch_conversation_language
 from app.services.demo import DemoTmsSimulator, is_demo_tenant
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
@@ -69,6 +70,10 @@ class ChatMessageIn(BaseModel):
         return stripped
 
 
+class ChatLanguageIn(BaseModel):
+    language: Language
+
+
 @router.get("/{chat_token}")
 def get_chat(chat_token: str, db: Session = Depends(get_db)) -> dict[str, object]:
     conv = db.execute(
@@ -78,6 +83,7 @@ def get_chat(chat_token: str, db: Session = Depends(get_db)) -> dict[str, object
         raise HTTPException(status_code=404, detail="Chat link not found")
     shipment = db.get(Shipment, conv.shipment_id)
     tenant = db.get(Tenant, conv.tenant_id)
+    brand = db.get(Brand, shipment.brand_id) if shipment and shipment.brand_id else None
     msgs = list(
         db.execute(
             select(Message)
@@ -89,6 +95,7 @@ def get_chat(chat_token: str, db: Session = Depends(get_db)) -> dict[str, object
         "awb": conv.awb,
         "state": conv.state,
         "language": conv.language,
+        "allowed_languages": brand.languages if brand else ["en", "hinglish", "hi", "ta"],
         "cod_amount": shipment.cod_amount if shipment else 0,
         "reason_code": shipment.reason_code if shipment else "",
         "is_demo": is_demo_tenant(tenant),
@@ -102,6 +109,41 @@ def get_chat(chat_token: str, db: Session = Depends(get_db)) -> dict[str, object
             for m in msgs
         ],
     }
+
+
+@router.post("/{chat_token}/language")
+def change_chat_language(
+    chat_token: str,
+    body: ChatLanguageIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> dict[str, object]:
+    client_ip = request.client.host if request.client else "unknown"
+    _check_window_limit(
+        _ip_hits,
+        client_ip,
+        settings.chat_rate_limit_per_min * 3,
+        "Too many messages. Please slow down.",
+    )
+    conv = db.execute(
+        select(Conversation).where(Conversation.chat_token == chat_token)
+    ).scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Chat link not found")
+    tenant = db.get(Tenant, conv.tenant_id)
+    per_token_limit = (
+        settings.demo_chat_rate_limit_per_min
+        if is_demo_tenant(tenant)
+        else settings.chat_rate_limit_per_min
+    )
+    _check_chat_rate_limit(chat_token, per_token_limit)
+    try:
+        reply = switch_conversation_language(db, conv.id, body.language, settings=settings)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    db.refresh(conv)
+    return {"language": conv.language, "state": conv.state, "replies": [reply]}
 
 
 @router.post("/{chat_token}")

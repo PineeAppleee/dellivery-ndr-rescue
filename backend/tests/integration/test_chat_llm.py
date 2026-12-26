@@ -520,3 +520,130 @@ async def test_demo_smart_hybrid_uses_gemini_for_freeform_with_cap_and_fallback(
         r4 = client.post(f"/v1/chat/{token}", json={"text": "Haan sahi hai"})
         assert r4.status_code == 200
         assert primary_calls == 2
+
+
+async def test_language_switch_resends_query_and_preserves_pending_confirmation(
+    db_session: object, cipher: FieldCipher, test_settings: Settings
+) -> None:
+    from sqlalchemy.orm import Session
+
+    from app.domain.types import Intent
+    from app.integrations.llm import LLMDecision, LLMQuotaError
+
+    assert isinstance(db_session, Session)
+    tenant = get_or_create_tenant(db_session, "llm-lang-switch", cipher)
+    event = _ndr_event("AWBPLUMTA", reason="FUTURE_DELIVERY_REQUESTED", remark="Call later")
+    event["brand"] = "Plum"
+    event["customer"] = {
+        "name": "Ravi",
+        "phone": "9876543211",
+        "preferred_language": "ta",
+    }
+    conv, _ = ingest_ndr_event(db_session, tenant, event, cipher)
+    tms = TmsClient("https://tms.test", KeyedPriorityRateLimiter(), max_retries=1)
+
+    class QuotaFailingLLM:
+        async def decide(self, _ctx: LLMContext) -> LLMDecision:
+            raise LLMQuotaError("quota exhausted")
+
+    # 1. Even if Gemini quota is exhausted, deterministic switch moves TA -> EN and resends query
+    r_en = await handle_customer_message(
+        db_session,
+        conv.id,
+        "I don't understand Tamil, please change language to English",
+        llm=QuotaFailingLLM(),
+        tms_client=tms,
+        cipher=cipher,
+        settings=test_settings,
+    )
+    assert "switched to english" in r_en[0].lower()
+    assert "plum" in r_en[0].lower()
+    assert "awbplumta" in r_en[0].lower()
+    db_session.refresh(conv)
+    assert conv.language == Language.EN.value
+
+    # 2. Switch to Hindi and verify Devanagari query is resent
+    r_hi = await handle_customer_message(
+        db_session,
+        conv.id,
+        "Hindi mein bolo",
+        llm=QuotaFailingLLM(),
+        tms_client=tms,
+        cipher=cipher,
+        settings=test_settings,
+    )
+    assert "हिंदी" in r_hi[0]
+    assert "AWBPLUMTA" in r_hi[0]
+    db_session.refresh(conv)
+    assert conv.language == Language.HI.value
+
+    # 3. While awaiting confirmation, LLM-detected change_language preserves pending action
+    conv.state = ConversationState.AWAITING_CONFIRMATION.value
+    conv.pending_action_json = {
+        "action": "reattempt",
+        "payload": {"date": "2026-12-28", "slot": "evening", "note": "test"},
+    }
+    db_session.commit()
+
+    class SwitchToHinglishLLM:
+        async def decide(self, _ctx: LLMContext) -> LLMDecision:
+            return LLMDecision(language=Language.HINGLISH, intent=Intent.CHANGE_LANGUAGE)
+
+    r_hgl = await handle_customer_message(
+        db_session,
+        conv.id,
+        "thoda aasan bhasha me samjhao",
+        llm=SwitchToHinglishLLM(),
+        tms_client=tms,
+        cipher=cipher,
+        settings=test_settings,
+    )
+    await tms.aclose()
+
+    assert "hinglish" in r_hgl[0].lower()
+    assert "2026-12-28" in r_hgl[0]
+    assert "evening" in r_hgl[0].lower()
+    db_session.refresh(conv)
+    assert conv.language == Language.HINGLISH.value
+    assert conv.state == ConversationState.AWAITING_CONFIRMATION.value
+    assert conv.pending_action_json is not None
+
+    events = list(
+        db_session.execute(
+            select(TimelineEvent.event_type).where(TimelineEvent.conversation_id == conv.id)
+        ).scalars()
+    )
+    assert events.count("LANGUAGE_CHANGED") == 3
+
+
+def test_public_chat_language_endpoint_and_closed_guard(test_settings: Settings) -> None:
+    chat_api._chat_hits.clear()
+    chat_api._ip_hits.clear()
+    cfg = test_settings.model_copy(
+        update={"enable_demo_mode": True, "demo_chat_rate_limit_per_min": 20}
+    )
+    engine = make_engine(cfg.database_url)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+
+    app = create_app(cfg, start_workers=False)
+    with TestClient(app) as client:
+        assert client.post("/v1/auth/demo").status_code == 200
+        items = client.get("/v1/conversations").json()["items"]
+        plum_ta = next(i for i in items if i["awb"] == "DLVDEMO100004")
+        opt_out_item = next(i for i in items if i["awb"] == "DLVDEMO100007")
+
+        pub = client.get(f"/v1/chat/{plum_ta['chat_token']}").json()
+        assert pub["language"] == "ta"
+        assert "en" in pub["allowed_languages"]
+
+        r_sw = client.post(f"/v1/chat/{plum_ta['chat_token']}/language", json={"language": "en"})
+        assert r_sw.status_code == 200
+        assert r_sw.json()["language"] == "en"
+        assert "plum" in r_sw.json()["replies"][0].lower()
+
+        r_closed = client.post(
+            f"/v1/chat/{opt_out_item['chat_token']}/language", json={"language": "en"}
+        )
+        assert r_closed.status_code == 409

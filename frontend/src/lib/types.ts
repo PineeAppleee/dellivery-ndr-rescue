@@ -108,6 +108,7 @@ export type PublicChat = {
   awb: string;
   state: string;
   language: string;
+  allowed_languages?: string[];
   cod_amount: number;
   reason_code: string;
   is_demo?: boolean;

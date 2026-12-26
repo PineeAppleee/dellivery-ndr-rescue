@@ -92,4 +92,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ text }),
     }),
+  switchPublicChatLanguage: (token: string, language: string) =>
+    request<{ language: string; state: string; replies: string[] }>(
+      `/v1/chat/${token}/language`,
+      {
+        method: "POST",
+        body: JSON.stringify({ language }),
+      }
+    ),
 };

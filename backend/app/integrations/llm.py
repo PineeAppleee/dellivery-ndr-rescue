@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from app.domain.rules import (
+    detect_language_switch_request,
     detect_script_language,
     is_abusive_message,
     is_clear_confirmation,
@@ -89,7 +90,7 @@ _SYSTEM_PROMPT = f"""You are Dellivery's COD NDR rescue assistant.
 Respond ONLY with a valid JSON object matching this schema:
 {{
   "language": "en" | "hinglish" | "hi" | "ta",
-  "intent": "reattempt" | "address_update" | "prepaid" | "rto" | "opt_out" | "confirm" | "deny" | "abuse" | "discount_or_refund" | "human_help" | "off_topic" | "unclear",
+  "intent": "reattempt" | "address_update" | "prepaid" | "rto" | "opt_out" | "confirm" | "deny" | "abuse" | "discount_or_refund" | "human_help" | "change_language" | "off_topic" | "unclear",
   "day_offset": 0..3 or null,
   "date": "YYYY-MM-DD" or null,
   "slot": "morning" | "afternoon" | "evening" or null,
@@ -102,7 +103,7 @@ Respond ONLY with a valid JSON object matching this schema:
 Tone, scope, language, and refusal rules:
 - Tone: warm, polite, concise (respect the provided "tone"). Never argue.
 - Scope: ONLY help with this customer's pending COD delivery (reattempt, address update, prepaid switch, RTO) and the verified FAQs below.
-- Language: mirror the customer's exact language and script (en, hinglish in Roman script, hi in Devanagari, ta in Tamil script).
+- Language: if the customer explicitly asks to switch language (e.g., "change language to English", "Hindi mein bolo", "talk in Hinglish", "Tamil please"), set intent="change_language" and set language to the TARGET language requested (NOT the language they wrote the request in). Otherwise, mirror the customer's exact language and script (en, hinglish in Roman script, hi in Devanagari, ta in Tamil script).
 - Grounding & honesty: answer ONLY from the provided context and FAQs. If an answer is not there (or the question is off-topic), say clearly that you don't have that information, steer back to the pending delivery, and offer human support ("reply 'human'").
 - Human handoff: if the customer explicitly asks to talk to a human/support agent, set intent="human_help".
 - Refusal: NEVER promise discounts, refunds, cashback, vouchers, or free delivery. If asked, set intent="discount_or_refund".
@@ -326,6 +327,9 @@ class HeuristicProvider:
             return LLMDecision(language=lang, intent=Intent.DISCOUNT_OR_REFUND)
         if is_human_help_request(text):
             return LLMDecision(language=lang, intent=Intent.HUMAN_HELP)
+        requested_lang = detect_language_switch_request(text)
+        if requested_lang is not None:
+            return LLMDecision(language=requested_lang, intent=Intent.CHANGE_LANGUAGE)
         if ctx.state == "awaiting_confirmation" and is_clear_confirmation(text):
             return LLMDecision(language=lang, intent=Intent.CONFIRM)
         if ctx.state == "awaiting_confirmation" and is_clear_denial(text):

@@ -6,6 +6,13 @@ import { StatusBadge, formatTime } from "@/components/StatusBadge";
 import { api, ApiError } from "@/lib/api";
 import type { PublicChat } from "@/lib/types";
 
+const LANGUAGE_OPTIONS: { code: string; label: string }[] = [
+  { code: "en", label: "EN" },
+  { code: "hinglish", label: "Hinglish" },
+  { code: "hi", label: "हिंदी" },
+  { code: "ta", label: "தமிழ்" },
+];
+
 export default function CustomerChatPage() {
   const params = useParams<{ token: string }>();
   const token = params.token;
@@ -13,6 +20,7 @@ export default function CustomerChatPage() {
   const [chat, setChat] = useState<PublicChat | null>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [switchingLang, setSwitchingLang] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const messagesRef = useRef<HTMLDivElement | null>(null);
@@ -77,6 +85,25 @@ export default function CustomerChatPage() {
     }
   }
 
+  async function handleLanguageSwitch(langCode: string) {
+    if (!chat || closed || resolved || chat.language === langCode || switchingLang || sending) {
+      return;
+    }
+    setSwitchingLang(langCode);
+    setError(null);
+    try {
+      await api.switchPublicChatLanguage(token, langCode);
+      await loadChat();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to switch language");
+    } finally {
+      setSwitchingLang(null);
+    }
+  }
+
+  const allowedLangs = chat?.allowed_languages ?? ["en", "hinglish", "hi", "ta"];
+  const visibleLangs = LANGUAGE_OPTIONS.filter((opt) => allowedLangs.includes(opt.code));
+
   return (
     <div className="h-dvh overflow-hidden bg-[#FAFAFA] sm:py-6">
       <main
@@ -103,6 +130,39 @@ export default function CustomerChatPage() {
           </div>
           {chat && <StatusBadge value={chat.state} />}
         </header>
+
+        {chat && !closed && !resolved && visibleLangs.length > 1 && (
+          <div
+            role="group"
+            aria-label="Chat language"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E5E5E5] bg-white px-4 py-2"
+          >
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[#666666]">
+              Language
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {visibleLangs.map((opt) => {
+                const active = chat.language === opt.code;
+                return (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={active || switchingLang !== null || sending}
+                    onClick={() => void handleLanguageSwitch(opt.code)}
+                    className={`min-h-[26px] rounded border px-2.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
+                      active
+                        ? "border-[#111111] bg-[#111111] text-white"
+                        : "border-[#D4D4D4] bg-white text-[#111111] hover:border-[#111111]"
+                    }`}
+                  >
+                    {switchingLang === opt.code ? "..." : opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div
           ref={messagesRef}

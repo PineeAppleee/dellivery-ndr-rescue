@@ -13,6 +13,7 @@ from app.db.models import Brand, Conversation, Message, OptOut, Shipment, Tenant
 from app.domain.masking import mask_for_llm, unmask_customer_name
 from app.domain.rules import (
     can_transition,
+    detect_language_switch_request,
     detect_script_language,
     is_abusive_message,
     is_clear_confirmation,
@@ -36,9 +37,12 @@ from app.domain.templates import (
     human_handover_reply,
     invalid_date_reply,
     invalid_pincode_reply,
+    language_not_supported_reply,
+    language_switched_reply,
     llm_unavailable_reply,
     no_promise_reply,
     normalize_lang,
+    opening_message,
     opt_out_pending_sync_reply,
     opt_out_reply,
     quota_fallback_reply,
@@ -227,6 +231,131 @@ async def _handle_opt_out(
     return reply
 
 
+def _current_prompt_for_language(
+    conv: Conversation, shipment: Shipment, brand: Brand | None, lang: Language
+) -> str:
+    pending = conv.pending_action_json or {}
+    if conv.state == ConversationState.AWAITING_CONFIRMATION.value and pending.get("action"):
+        return confirm_prompt(
+            ActionType(str(pending["action"])), dict(pending.get("payload") or {}), lang
+        )
+    items = shipment.items_json if isinstance(shipment.items_json, list) else []
+    item_name = (
+        str(items[0].get("name"))
+        if items and isinstance(items[0], dict) and items[0].get("name")
+        else "order"
+    )
+    return opening_message(
+        reason_code=shipment.reason_code,
+        courier_remark=shipment.courier_remark,
+        language=lang,
+        brand=brand.name if brand else "your",
+        cod_amount=shipment.cod_amount,
+        awb=shipment.awb,
+        item_name=item_name,
+    )
+
+
+def _apply_language_switch(
+    session: Session,
+    conv: Conversation,
+    shipment: Shipment,
+    brand: Brand | None,
+    target_lang: Language,
+    fallback_lang: Language,
+    allowed_languages: list[str],
+    settings: Settings,
+    *,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    commit: bool = True,
+) -> str:
+    if allowed_languages and target_lang.value not in allowed_languages:
+        reply = language_not_supported_reply(target_lang, fallback_lang, allowed_languages)
+        _save_agent_reply(
+            session,
+            conv,
+            reply,
+            fallback_lang,
+            settings,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
+        if commit:
+            session.commit()
+        return reply
+
+    prev_lang = conv.language
+    conv.language = target_lang.value
+    conv.updated_at = datetime.now(UTC)
+    prompt_text = _current_prompt_for_language(conv, shipment, brand, target_lang)
+    reply = language_switched_reply(target_lang, prompt_text)
+    _save_agent_reply(
+        session,
+        conv,
+        reply,
+        target_lang,
+        settings,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+    )
+    session.add(
+        TimelineEvent(
+            tenant_id=conv.tenant_id,
+            shipment_id=shipment.id,
+            conversation_id=conv.id,
+            event_type="LANGUAGE_CHANGED",
+            actor="customer",
+            detail_json={"from": prev_lang, "to": target_lang.value},
+        )
+    )
+    if commit:
+        session.commit()
+    return reply
+
+
+def switch_conversation_language(
+    session: Session,
+    conversation_id: uuid.UUID,
+    target_language: Language,
+    *,
+    settings: Settings,
+) -> str:
+    """Switch a conversation's language directly (e.g., from customer chat UI pills)."""
+    conv = session.execute(
+        select(Conversation).where(Conversation.id == conversation_id).with_for_update()
+    ).scalar_one_or_none()
+    if conv is None:
+        raise LookupError("Conversation not found")
+    if conv.state in (
+        ConversationState.OPTED_OUT.value,
+        ConversationState.CLOSED_ABUSE.value,
+        ConversationState.WRITING.value,
+        ConversationState.RESCUED.value,
+        ConversationState.RTO.value,
+    ):
+        raise RuntimeError("Cannot change language for a closed or resolved conversation")
+    if conv.human_takeover:
+        raise RuntimeError("Cannot change language while a human agent is handling this chat")
+    shipment = session.get(Shipment, conv.shipment_id)
+    if shipment is None:
+        raise LookupError("Shipment missing")
+    brand = session.get(Brand, shipment.brand_id) if shipment.brand_id else None
+    allowed_languages = brand.languages if brand else ["en", "hinglish", "hi", "ta"]
+    fallback_lang = normalize_lang(conv.language)
+    return _apply_language_switch(
+        session,
+        conv,
+        shipment,
+        brand,
+        target_language,
+        fallback_lang,
+        allowed_languages,
+        settings,
+        commit=True,
+    )
+
+
 async def handle_customer_message(
     session: Session,
     conversation_id: uuid.UUID,
@@ -385,6 +514,22 @@ async def handle_customer_message(
             )
         )
         session.commit()
+        return [reply]
+
+    # 4b. Explicit language-switch request (works even if LLM is unavailable/quota-limited)
+    requested_lang = detect_language_switch_request(raw_text)
+    if requested_lang is not None:
+        conv.language = current_lang.value
+        reply = _apply_language_switch(
+            session,
+            conv,
+            shipment,
+            brand,
+            requested_lang,
+            current_lang,
+            allowed_languages,
+            settings,
+        )
         return [reply]
 
     # 5. Deterministic confirmation / denial when awaiting confirmation
@@ -608,6 +753,21 @@ async def handle_customer_message(
             session, conv, reply, lang, settings, prompt_tokens=pt, completion_tokens=ct
         )
         session.commit()
+        return [reply]
+
+    if decision.intent == Intent.CHANGE_LANGUAGE:
+        reply = _apply_language_switch(
+            session,
+            conv,
+            shipment,
+            brand,
+            decision.language,
+            current_lang,
+            allowed_languages,
+            settings,
+            prompt_tokens=pt,
+            completion_tokens=ct,
+        )
         return [reply]
 
     if (
