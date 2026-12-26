@@ -58,7 +58,16 @@ docs/   docker-compose.yml   .github/workflows/ci.yml   .env.example
 Business rules live in `domain` and do not import FastAPI, the database or the LLM client.
 
 ## Data model
-`brands`, `users`, `shipments`, `conversations`, `messages`, `outcomes`, `tms_writes` (idempotency key, payload, status), `timeline_events` (append-only), `opt_outs`. Unique constraints: one conversation per tenant, AWB and NDR event; one row per idempotency key.
+`tenants` (encrypted TMS API key + SHA-256 lookup hash), `brands`, `users`, `shipments` (encrypted name/phone/line1 + phone hash), `conversations`, `messages` (includes `prompt_tokens`, `completion_tokens`, `estimated_cost_inr`), `outcomes` (unique per `conversation_id` + `action_type`), `tms_writes` (idempotency key derived from `outcome_id`, payload, status, attempts), `timeline_events` (append-only), `opt_outs` (unique per `tenant_id` + `phone_hash`), `jobs` (`FOR UPDATE SKIP LOCKED`). Unique constraints: one conversation per tenant, AWB and NDR event; one row per idempotency key.
+
+## Key trade-offs
+- **Single-process rate limiter & worker (`--workers 1`):** Keeps free-tier deployment simple (one Render service, no Redis). Trade-off: cannot scale horizontally beyond one instance without moving the sliding window to Redis.
+- **Render free tier sleep:** Pauses background polling/reminders after 15 idle minutes until woken; acceptable for pilot/demo, upgrade to always-on for live SLAs.
+- **Hybrid deterministic guardrails + `LLMProvider` interface:** Enforcing `STOP`, prompt injection, abuse, discount/refund refusal, Sunday/IST dates, 6-digit pincodes, and explicit confirmation in code guarantees safety and zero hallucinations while reducing LLM spend. Trade-off: the offline `HeuristicProvider` only handles structured phrasing; enable `GEMINI_API_KEY` for unconstrained customer replies.
+- **PII masking vs free-form new addresses:** Stored names, phones, and original addresses are encrypted at rest and replaced with placeholders before LLM calls; logs redact phones/emails/tokens globally. Inbound new addresses cannot be parsed without reading the text, so embedded phone/email patterns are redacted and raw addresses are never logged.
+- **Same-origin Next.js proxy:** Rewriting `/v1/*` and `/health` through `next.config.mjs` keeps `HttpOnly; SameSite=Lax` cookies working across Vercel and Render without fragile cross-site cookie flags.
+- **`outcomes` unique on `(conversation_id, action_type)`:** Prevents duplicate writes for the same action while still letting a subsequent `STOP` opt-out write proceed even if an earlier `reattempt` write stayed unresolved.
+- **Scope cuts for 2 days:** Deferred OpenTelemetry, Sentry, and Playwright E2E in favor of structured JSON logs, real `postgres:16-alpine` CI, live TMS sandbox verification, and 23 automated unit/integration tests.
 
 ## Reliability standards
 - Save the intended write in `tms_writes` before calling the TMS, then retry with the same key until the result is known. Derive the key from the confirmed outcome ID.

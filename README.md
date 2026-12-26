@@ -57,6 +57,36 @@ npm run lint && npm run typecheck && npm run build
    - Note: Render free tier sleeps after 15 idle minutes (which pauses polling/reminders until the next request).
 3. **Frontend — Vercel Hobby**: Root directory `frontend`, env var `BACKEND_URL=https://<your-render-app>.onrender.com`.
 
+## Test Logins
+Console users are seeded on startup from environment variables (never hardcoded or committed):
+- **Admin** (`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`, default email `admin@dellivery.example`) — full console access + editable `/brands` config.
+- **Agent** (`SEED_AGENT_EMAIL` / `SEED_AGENT_PASSWORD`, default email `agent@dellivery.example`) — console, takeover, manual reply, read-only `/brands`.
+- **Reviewer note:** supply passwords via `.env` locally or your Render dashboard; share demo credentials privately in the submission form rather than committing them here.
+
+## Feature Status
+| Area | Status | Notes |
+|---|---|---|
+| Idempotent TMS writes (`tms_writes` + `Idempotency-Key`) | Done | Verified with timeout/429/500/crash-recovery tests and live sandbox writes |
+| Rate limiter (`28/min`, `WRITE > CHAT > POLL`) & `Retry-After` | Done | Single-process in-memory (`--workers 1`) |
+| Multilingual agent (`en`, `hinglish`, `hi`, `ta`) | Done | Deterministic guardrails + `GeminiProvider` + `HeuristicProvider` |
+| Confirmation gate, Sunday/IST date check, 6-digit pincode check | Done | Verified live (`2026-12-27` Sunday rejected; `2026-12-26` scheduled) |
+| `STOP` opt-out (immediate + cross-AWB suppression) & abuse close | Done | Disambiguates `STOP` vs `"stop wasting my time"` |
+| No-discount/refund promise guardrail & prompt-injection guard | Done | Input fast-path + post-LLM reply filter |
+| Exact eval hooks (`/api/eval/conversations`, `/{id}/messages`) | Done | Tested locally against live TMS sandbox |
+| Ops console, brand config, customer `/chat/[token]` | Done | Next.js 15 + Tailwind, same-origin proxy |
+| 1-reminder → human handover & optional NDR poller | Done | Tested with fake clock; `ENABLE_POLLER` defaults to `false` |
+| Bulk 2,000 NDR ingest & dedup test | Done | 2,000 created, 0 errors, 2,000 deduped, 0 PII leaks |
+| CI on real `postgres:16-alpine` + frontend build | Done | GitHub Actions passing (`ruff`, `mypy`, `alembic`, 23 `pytest`, Next.js build) |
+| 300-sample eval (offline `HeuristicProvider`) | Done | 300/300 (100.0%) on weekday `2026-12-23` |
+| 300-sample eval (live `GeminiProvider`) | Pending | Requires setting a free `GEMINI_API_KEY` |
+| OpenTelemetry, Sentry, Playwright E2E | Deferred | Cut intentionally to protect core 2-day scope |
+
+## AI Usage Log
+| Tool | Used for | Human verification |
+|---|---|---|
+| Antigravity (Gemini) | Reviewing `ARCHITECTURE.md` vs pilot pack, scaffolding FastAPI + Next.js code, writing unit/integration tests, QA audit, docs, and CI debugging | Verified live TMS sandbox schemas via API probes; ran `ruff`, `mypy`, 23 `pytest` tests on real Postgres 16 in CI, bulk 2,000-row ingest check, 300-sample eval, and frontend lint/typecheck/build. |
+| Gemini API (runtime, optional) | Structured intent/slot/address extraction when `LLM_PROVIDER=gemini` | Behind Pydantic validation, PII masking, and deterministic safety/promise guardrails. |
+
 ## Docs
 - [Discovery Note](docs/discovery.md)
 - [Architecture Decision Records](docs/adrs.md)
