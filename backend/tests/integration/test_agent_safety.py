@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import patch
 
 import httpx
 import respx
@@ -43,7 +44,10 @@ async def test_no_write_without_confirmation_and_sunday_rejected(
     )
     writes: list[httpx.Request] = []
 
-    with respx.mock(base_url="https://tms.test") as mock:
+    with (
+        patch("app.services.agent.today_ist", return_value=date(2026, 12, 25)),
+        respx.mock(base_url="https://tms.test") as mock,
+    ):
         mock.post("/v1/shipments/AWBREATT/reattempt").mock(
             side_effect=lambda req: (
                 writes.append(req),
