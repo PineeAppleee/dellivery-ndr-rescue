@@ -14,8 +14,8 @@ const ALL_LANGS = ["en", "hinglish", "hi", "ta"];
 function serializeBrand(b: BrandConfig): string {
   return JSON.stringify({
     tone: b.tone,
-    allowed_actions: [...b.allowed_actions].sort(),
-    languages: [...b.languages].sort(),
+    allowed_actions: [...b.allowed_actions].sort((x, y) => x.localeCompare(y)),
+    languages: [...b.languages].sort((x, y) => x.localeCompare(y)),
   });
 }
 

@@ -41,11 +41,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --extra dev
-      - run: uv run --extra dev ruff check app tests eval_runner.py
-      - run: uv run --extra dev ruff format --check app tests eval_runner.py
-      - run: uv run --extra dev mypy app
-      - run: uv run alembic upgrade head
-      - run: uv run --extra dev pytest -v
+      - run: .venv/bin/ruff check app tests eval_runner.py
+      - run: .venv/bin/ruff format --check app tests eval_runner.py
+      - run: .venv/bin/mypy app
+      - run: .venv/bin/alembic upgrade head
+      - run: .venv/bin/pytest -v
 
   frontend:
     runs-on: ubuntu-latest

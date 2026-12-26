@@ -617,16 +617,19 @@ export function Homepage({ onLogin }: { onLogin: (user: User) => void }) {
 
       {/* Sign-in Modal */}
       {authOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#111111]/40 p-4"
-          onClick={() => setAuthOpen(false)}
-        >
-          <div
-            role="dialog"
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Dismiss sign in dialog"
+            onClick={() => setAuthOpen(false)}
+            className="fixed inset-0 cursor-default bg-[#111111]/40"
+          />
+          <dialog
+            open
             aria-modal="true"
             aria-labelledby="signin-dialog-title"
-            className="animate-subtle-in w-full max-w-sm rounded-lg border border-[#E5E5E5] bg-white p-7"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-subtle-in relative z-10 m-0 w-full max-w-sm rounded-lg border border-[#E5E5E5] bg-white p-7 text-left text-[#111111]"
           >
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
@@ -655,7 +658,7 @@ export function Homepage({ onLogin }: { onLogin: (user: User) => void }) {
               autoFocusEmail
               demoEnabled={demoEnabled}
             />
-          </div>
+          </dialog>
         </div>
       )}
     </div>
