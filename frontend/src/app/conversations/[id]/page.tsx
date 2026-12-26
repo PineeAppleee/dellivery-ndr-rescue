@@ -186,9 +186,9 @@ export default function ConversationDetailPage() {
               <Link
                 href={`/chat/${detail.conversation.chat_token}`}
                 target="_blank"
-                className="inline-flex min-h-[36px] items-center rounded-md border border-[#D4D4D4] bg-white px-3 py-1.5 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111]"
+                className="inline-flex min-h-[36px] items-center rounded-md border border-[#111111] bg-white px-3 py-1.5 text-xs font-medium text-[#111111] transition-colors hover:bg-[#FAFAFA]"
               >
-                Open chat
+                Open customer chat ↗
               </Link>
               <button
                 type="button"
@@ -292,31 +292,50 @@ export default function ConversationDetailPage() {
                   );
                 })}
               </div>
-              <form
-                onSubmit={handleSendReply}
-                className="flex gap-2 border-t border-[#E5E5E5] bg-[#FAFAFA] p-3.5"
-              >
-                <input
-                  type="text"
-                  aria-label="Send a manual ops reply"
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  disabled={isReplyBlocked || busy}
-                  placeholder={
-                    isReplyBlocked
-                      ? "Conversation closed — messaging blocked"
-                      : "Send a manual ops reply..."
-                  }
-                  className="min-h-[40px] flex-1 rounded-md border border-[#D4D4D4] bg-white px-3 py-2 text-sm text-[#111111] placeholder:text-[#737373] focus:border-[#111111] focus:outline-none disabled:bg-[#F5F5F5]"
-                />
-                <button
-                  type="submit"
-                  disabled={isReplyBlocked || busy || !replyText.trim()}
-                  className="min-h-[40px] rounded-md bg-[#111111] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#262626] disabled:opacity-40"
-                >
-                  Send
-                </button>
-              </form>
+              {isReplyBlocked ? (
+                <div className="border-t border-[#E5E5E5] bg-[#FAFAFA] px-4 py-3 text-xs text-[#666666]">
+                  Conversation closed — messaging blocked.
+                </div>
+              ) : detail.conversation.human_takeover ? (
+                <div className="border-t border-[#E5E5E5] bg-[#FAFAFA] p-3.5">
+                  <p className="mb-2 font-mono text-[10px] uppercase tracking-wider text-[#525252]">
+                    Replying as Ops Desk (AI paused)
+                  </p>
+                  <form onSubmit={handleSendReply} className="flex gap-2">
+                    <input
+                      type="text"
+                      aria-label="Send a manual ops reply"
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      disabled={busy}
+                      placeholder="Send a manual reply to the customer..."
+                      className="min-h-[40px] flex-1 rounded-md border border-[#D4D4D4] bg-white px-3 py-2 text-sm text-[#111111] placeholder:text-[#737373] focus:border-[#111111] focus:outline-none disabled:bg-[#F5F5F5]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || !replyText.trim()}
+                      className="min-h-[40px] rounded-md bg-[#111111] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#262626] disabled:opacity-40"
+                    >
+                      Send
+                    </button>
+                  </form>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E5E5] bg-[#FAFAFA] px-4 py-3">
+                  <p className="text-xs text-[#525252]">
+                    AI agent is handling this chat. Click{" "}
+                    <span className="font-medium text-[#111111]">Take over</span> to reply as ops
+                    staff, or open the customer chat to test replying as the customer.
+                  </p>
+                  <Link
+                    href={`/chat/${detail.conversation.chat_token}`}
+                    target="_blank"
+                    className="inline-flex min-h-[34px] shrink-0 items-center rounded-md bg-[#111111] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#262626]"
+                  >
+                    Open customer chat ↗
+                  </Link>
+                </div>
+              )}
             </section>
 
             {/* Right col: shipment summary, TMS writes, timeline */}

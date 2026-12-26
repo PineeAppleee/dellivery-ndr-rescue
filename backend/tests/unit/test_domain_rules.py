@@ -89,6 +89,8 @@ def test_language_switch_detection_and_english_fallback() -> None:
     )
     assert detect_language_switch_request("Hindi mein bolo") == Language.HI
     assert detect_language_switch_request("switch to hinglish") == Language.HINGLISH
+    assert detect_language_switch_request("Hinglish (en)") == Language.HINGLISH
+    assert detect_language_switch_request("I want Hinglish") == Language.HINGLISH
     assert detect_language_switch_request("English") == Language.EN
     assert detect_language_switch_request("हिंदी में बताओ") == Language.HI
     assert detect_language_switch_request("தமிழில் பேசுங்கள்") == Language.TA

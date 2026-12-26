@@ -363,15 +363,20 @@ _LANG_NEGATION_RE = re.compile(
     re.IGNORECASE,
 )
 
+_LANG_PAREN_CODE_RE = re.compile(
+    r"\(\s*(?:en|hi|ta|hinglish|english|hindi|tamil)\s*\)",
+    re.IGNORECASE,
+)
+
 _LANG_NAME_MAP: tuple[tuple[Language, re.Pattern[str]], ...] = (
     (
         Language.HINGLISH,
         re.compile(
             r"(?:^(?:hinglish)$|"
-            r"\b(?:in|to|into|use|language(?:\s+to|\s+as)?|speak(?:\s+in)?|talk(?:\s+in)?|"
-            r"switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|write(?:\s+in)?|"
-            r"message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|explain(?:\s+in)?|"
-            r"translate(?:\s+to|\s+into|\s+in)?)\s+hinglish\b|"
+            r"\b(?:in|to|into|use|want|prefer|need|language(?:\s+to|\s+as)?|speak(?:\s+in)?|"
+            r"talk(?:\s+in)?|switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|"
+            r"write(?:\s+in)?|message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|"
+            r"explain(?:\s+in)?|translate(?:\s+to|\s+into|\s+in)?)\s+hinglish\b|"
             r"\bhinglish\s+(?:mein|me|please|pls|plz|bolo|batao|baat|likho|bhejo|karo|kar\s+do|"
             r"samjhao|chahiye|language)\b|"
             r"हिंग्लिश\s*(?:में|भाषा)?|ஹிங்கிலிஷ்)",
@@ -382,10 +387,10 @@ _LANG_NAME_MAP: tuple[tuple[Language, re.Pattern[str]], ...] = (
         Language.HI,
         re.compile(
             r"(?:^(?:hindi|hi|हिंदी|हिन्दी)$|"
-            r"\b(?:in|to|into|use|language(?:\s+to|\s+as)?|speak(?:\s+in)?|talk(?:\s+in)?|"
-            r"switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|write(?:\s+in)?|"
-            r"message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|explain(?:\s+in)?|"
-            r"translate(?:\s+to|\s+into|\s+in)?)\s+(?:hindi|hi)\b|"
+            r"\b(?:in|to|into|use|want|prefer|need|language(?:\s+to|\s+as)?|speak(?:\s+in)?|"
+            r"talk(?:\s+in)?|switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|"
+            r"write(?:\s+in)?|message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|"
+            r"explain(?:\s+in)?|translate(?:\s+to|\s+into|\s+in)?)\s+(?:hindi|hi)\b|"
             r"\b(?:hindi)\s+(?:mein|me|please|pls|plz|bolo|batao|baat|likho|bhejo|karo|kar\s+do|"
             r"samjhao|chahiye|language)\b|"
             r"(?:हिंदी|हिन्दी)\s*(?:में|भाषा|बोल|लिख|बता)|இந்தியில்)",
@@ -396,10 +401,10 @@ _LANG_NAME_MAP: tuple[tuple[Language, re.Pattern[str]], ...] = (
         Language.TA,
         re.compile(
             r"(?:^(?:tamil|ta|தமிழ்)$|"
-            r"\b(?:in|to|into|use|language(?:\s+to|\s+as)?|speak(?:\s+in)?|talk(?:\s+in)?|"
-            r"switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|write(?:\s+in)?|"
-            r"message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|explain(?:\s+in)?|"
-            r"translate(?:\s+to|\s+into|\s+in)?)\s+(?:tamil|ta)\b|"
+            r"\b(?:in|to|into|use|want|prefer|need|language(?:\s+to|\s+as)?|speak(?:\s+in)?|"
+            r"talk(?:\s+in)?|switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|"
+            r"write(?:\s+in)?|message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|"
+            r"explain(?:\s+in)?|translate(?:\s+to|\s+into|\s+in)?)\s+(?:tamil|ta)\b|"
             r"\b(?:tamil)\s+(?:mein|me|please|pls|plz|bolo|batao|baat|likho|bhejo|karo|kar\s+do|"
             r"samjhao|chahiye|language|la|pesu|pesunga|sollunga)\b|"
             r"तमिल\s*में|தமிழில்|தமிழ்\s*(?:மொழி|பேசு|சொல்லு))",
@@ -410,10 +415,10 @@ _LANG_NAME_MAP: tuple[tuple[Language, re.Pattern[str]], ...] = (
         Language.EN,
         re.compile(
             r"(?:^(?:english|en|इंग्लिश|अंग्रे[ज़ज]ी|ஆங்கிலம்)$|"
-            r"\b(?:in|to|into|use|language(?:\s+to|\s+as)?|speak(?:\s+in)?|talk(?:\s+in)?|"
-            r"switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|write(?:\s+in)?|"
-            r"message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|explain(?:\s+in)?|"
-            r"translate(?:\s+to|\s+into|\s+in)?)\s+(?:english|en)\b|"
+            r"\b(?:in|to|into|use|want|prefer|need|language(?:\s+to|\s+as)?|speak(?:\s+in)?|"
+            r"talk(?:\s+in)?|switch(?:\s+to)?|change(?:\s+to)?|reply(?:\s+in)?|chat(?:\s+in)?|"
+            r"write(?:\s+in)?|message(?:\s+in)?|send(?:\s+in)?|repeat(?:\s+in)?|"
+            r"explain(?:\s+in)?|translate(?:\s+to|\s+into|\s+in)?)\s+(?:english|en)\b|"
             r"\b(?:english)\s+(?:mein|me|please|pls|plz|bolo|batao|baat|likho|bhejo|karo|kar\s+do|"
             r"samjhao|chahiye|language)\b|"
             r"(?:अंग्रे[ज़ज]ी|इंग्लिश)\s*(?:में|भाषा|बोल|लिख|बता)|ஆங்கிலத்தில்)",
@@ -435,8 +440,9 @@ def detect_language_switch_request(text: str) -> Language | None:
     raw = (text or "").strip()
     if not raw or not _LANG_SWITCH_HINT_RE.search(raw):
         return None
-    # Strip negated mentions like "I don't understand Tamil" before extracting target.
+    # Strip negated mentions like "I don't understand Tamil" and parenthetical codes like "(en)".
     cleaned = _LANG_NEGATION_RE.sub(" ", raw)
+    cleaned = _LANG_PAREN_CODE_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,!?;:")
     if not cleaned:
         return None
