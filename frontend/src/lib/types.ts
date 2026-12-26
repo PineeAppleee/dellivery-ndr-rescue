@@ -1,7 +1,8 @@
 export type User = {
   id?: string;
   email: string;
-  role: "admin" | "agent" | string;
+  role: "admin" | "agent" | "demo" | string;
+  is_demo?: boolean;
 };
 
 export type ConversationListItem = {
@@ -109,5 +110,6 @@ export type PublicChat = {
   language: string;
   cod_amount: number;
   reason_code: string;
+  is_demo?: boolean;
   messages: ChatMessage[];
 };

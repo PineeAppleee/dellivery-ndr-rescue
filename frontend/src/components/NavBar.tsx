@@ -4,6 +4,22 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { User } from "@/lib/types";
 
+export function BrandMark() {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect x="1" y="1" width="18" height="18" rx="3" stroke="#111111" strokeWidth="1.5" />
+      <path d="M5.5 13.5L9.5 6.5L12.5 11L14.5 7.5" stroke="#111111" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function NavBar({
   user,
   onLogout,
@@ -16,47 +32,59 @@ export function NavBar({
   const isBrands = pathname.startsWith("/brands");
 
   return (
-    <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
-        <div className="flex items-center gap-6">
-          <Link href="/" className="flex items-center gap-2 font-semibold text-slate-900">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-xs font-bold text-white">
-              D
-            </span>
-            <span>Dellivery NDR Rescue</span>
+    <header className="sticky top-0 z-20 border-b border-[#E5E5E5] bg-white">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-6 sm:gap-8">
+          <Link
+            href="/"
+            className="flex shrink-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-[#111111]"
+          >
+            <BrandMark />
+            <span className="hidden sm:inline">Dellivery NDR Rescue</span>
+            <span className="sm:hidden">NDR Rescue</span>
           </Link>
-          <nav className="flex items-center gap-1 text-sm">
+          <nav aria-label="Primary" className="flex h-16 items-center gap-5 text-sm">
             <Link
               href="/"
-              className={`rounded-md px-3 py-1.5 font-medium transition ${
-                isConsole
-                  ? "bg-slate-100 text-slate-900"
-                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              aria-current={isConsole ? "page" : undefined}
+              className={`relative flex h-full items-center font-medium transition-colors ${
+                isConsole ? "text-[#111111]" : "text-[#666666] hover:text-[#111111]"
               }`}
             >
               Conversations
+              {isConsole && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 h-[2px] bg-[#111111]"
+                />
+              )}
             </Link>
             <Link
               href="/brands"
-              className={`rounded-md px-3 py-1.5 font-medium transition ${
-                isBrands
-                  ? "bg-slate-100 text-slate-900"
-                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              aria-current={isBrands ? "page" : undefined}
+              className={`relative flex h-full items-center font-medium transition-colors ${
+                isBrands ? "text-[#111111]" : "text-[#666666] hover:text-[#111111]"
               }`}
             >
               Brands
+              {isBrands && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 h-[2px] bg-[#111111]"
+                />
+              )}
             </Link>
           </nav>
         </div>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="hidden text-slate-500 sm:inline">{user.email}</span>
-          <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium uppercase text-slate-700">
+        <div className="flex shrink-0 items-center gap-3 text-sm">
+          <span className="hidden font-mono text-xs text-[#666666] md:inline">{user.email}</span>
+          <span className="rounded border border-[#E5E5E5] bg-[#FAFAFA] px-2 py-0.5 font-mono text-[11px] font-medium uppercase text-[#111111]">
             {user.role}
           </span>
           <button
             type="button"
             onClick={onLogout}
-            className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="min-h-[36px] rounded-md border border-[#D4D4D4] bg-white px-3 py-1.5 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#FAFAFA]"
           >
             Sign out
           </button>

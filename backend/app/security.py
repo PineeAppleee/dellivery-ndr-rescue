@@ -12,7 +12,9 @@ from cryptography.fernet import Fernet, InvalidToken
 
 def normalize_phone(phone: str) -> str:
     digits = "".join(ch for ch in phone if ch.isdigit())
-    if len(digits) > 10 and digits.startswith("91"):
+    if len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    elif len(digits) > 10 and digits.startswith("91"):
         digits = digits[-10:]
     return digits
 

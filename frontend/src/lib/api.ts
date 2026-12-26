@@ -18,17 +18,24 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: "include",
+    ...init,
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers || {}),
     },
-    ...init,
   });
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
       const data = await res.json();
-      if (typeof data?.detail === "string") detail = data.detail;
+      if (typeof data?.detail === "string") {
+        detail = data.detail;
+      } else if (Array.isArray(data?.detail)) {
+        const msgs = data.detail
+          .map((item: { msg?: unknown }) => (typeof item?.msg === "string" ? item.msg : ""))
+          .filter(Boolean);
+        if (msgs.length > 0) detail = msgs.join("; ");
+      }
     } catch {
       // ignore non-JSON error bodies
     }
@@ -38,12 +45,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  authConfig: () => request<{ demo_enabled: boolean }>("/v1/auth/config"),
   me: () => request<User>("/v1/auth/me"),
   login: (email: string, password: string) =>
     request<User>("/v1/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
+  startDemo: () => request<User>("/v1/auth/demo", { method: "POST" }),
+  resetDemo: () => request<{ status: string }>("/v1/demo/reset", { method: "POST" }),
   logout: () => request<{ status: string }>("/v1/auth/logout", { method: "POST" }),
   listConversations: (params: Record<string, string>) => {
     const qs = new URLSearchParams();

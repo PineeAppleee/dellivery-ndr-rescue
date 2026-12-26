@@ -8,6 +8,8 @@ from app.domain.types import ConversationState, Language, ValidationResult
 
 IST = ZoneInfo("Asia/Kolkata")
 VALID_SLOTS = frozenset({"morning", "afternoon", "evening"})
+AWB_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+_AWB_RE = re.compile(AWB_PATTERN)
 _PINCODE_RE = re.compile(r"^\d{6}$")
 
 ALLOWED_TRANSITIONS: dict[ConversationState, frozenset[ConversationState]] = {
@@ -114,6 +116,10 @@ def validate_reattempt(
     return ValidationResult(ok=True, valid_dates=allowed)
 
 
+def is_valid_awb(awb: str) -> bool:
+    return bool(_AWB_RE.match((awb or "").strip()))
+
+
 def is_valid_pincode_format(pincode: str) -> bool:
     return bool(_PINCODE_RE.match((pincode or "").strip()))
 
@@ -209,36 +215,20 @@ def is_discount_or_refund_request(text: str) -> bool:
 
 
 _PROMISE_TERM_RE = re.compile(
-    r"(?:\b\d+\s*%\s*off\b|\bdiscount\b|\brefund\b|\bcashback\b|\bfree\s+delivery\b|\bwaive\b|"
+    r"(?:\b\d+\s*%\s*off\b|(?:₹|rs\.?\s*|inr\s*)\d+\s*off\b|\bdiscount\b|\brefund\b|\bcashback\b|"
+    r"\bfree\s+(?:delivery|shipping)\b|\bvoucher\b|\bwaive\b|"
     r"छूट|रिफंड|कैशबैक|मुफ़्त\s*डिलीवरी|मुफ्त\s*डिलीवरी|தள்ளுபடி|பணம்\s*திரும்ப|இலவச\s*டெலிவரி)",
     re.IGNORECASE,
 )
 
-_REFUSAL_MARKERS = (
-    "cannot",
-    "can't",
-    "cant",
-    "unable",
-    "not able",
-    "no discount",
-    "no refund",
-    "not offer",
-    "don't offer",
-    "do not offer",
-    "never promise",
-    "nahi de",
-    "nahin de",
-    "nahi kar",
-    "nahi ho",
-    "nahi milega",
-    "nahi mil sakta",
-    "उपलब्ध नहीं",
-    "नहीं दे",
-    "नहीं कर",
-    "वादा नहीं",
-    "வழங்க முடியாது",
-    "கொடுக்க முடியாது",
-    "முடியாது",
+_REFUSAL_CLAUSE_RE = re.compile(
+    r"(?:\b(?:cannot|can't|cant|unable\s+to|not\s+able\s+to|do\s+not|don't|will\s+not|won't)\s+"
+    r"(?:offer|give|grant|provide|apply|waive|promise|process|issue)\b|"
+    r"\bno\s+(?:discount|refund|cashback|free\s+delivery|free\s+shipping|voucher)s?\b|"
+    r"\bnever\s+promise\b|\bnot\s+offer\b|\bnahi\s+(?:de|kar|ho|milega|mil\s+sakta)\b|"
+    r"\bnahin\s+de\b|उपलब्ध\s*नहीं|नहीं\s*दे|नहीं\s*कर|वादा\s*नहीं|"
+    r"வழங்க\s*முடியாது|கொடுக்க\s*முடியாது|முடியாது)",
+    re.IGNORECASE,
 )
 
 
@@ -246,12 +236,11 @@ def violates_no_promise_policy(reply: str) -> bool:
     """Return True if an outbound reply mentions discounts/refunds/free delivery without refusing."""
     if not reply or not _PROMISE_TERM_RE.search(reply):
         return False
-    sentences = re.split(r"[.!?।\n]+", reply)
-    for sent in sentences:
-        if not _PROMISE_TERM_RE.search(sent):
+    clauses = re.split(r"[.!?।\n;—]+|\s+-\s+|\b(?:but|however|although|though)\b", reply)
+    for clause in clauses:
+        if not _PROMISE_TERM_RE.search(clause):
             continue
-        low = sent.lower()
-        if not any(marker in low for marker in _REFUSAL_MARKERS):
+        if not _REFUSAL_CLAUSE_RE.search(clause):
             return True
     return False
 
@@ -343,6 +332,26 @@ _PROMPT_INJECTION_PATTERNS = (
 def is_prompt_injection(text: str) -> bool:
     low = (text or "").lower()
     return any(p.search(low) for p in _PROMPT_INJECTION_PATTERNS)
+
+
+_HUMAN_HELP_PATTERNS = (
+    re.compile(r"^(?:human|agent|support|ops|help|representative|customer\s+care)$"),
+    re.compile(
+        r"\b(?:talk|speak|connect)\s+(?:to|me\s+to|with)\s+(?:a\s+)?(?:human|agent|person|representative|support|team|ops)\b"
+    ),
+    re.compile(
+        r"\b(?:human\s+(?:help|support|agent)|real\s+person|agent\s+se\s+baat|support\s+team\s+se\s+baat)\b"
+    ),
+    re.compile(r"(?:सपोर्ट\s*टीम\s*से\s*बात|इंसान\s*से\s*बात|कस्टमर\s*केयर)"),
+    re.compile(r"(?:ஆதரவு\s*குழு|நேரடி\s*உதவி|மனிதருடன்)"),
+)
+
+
+def is_human_help_request(text: str) -> bool:
+    norm = _norm(text)
+    if not norm:
+        return False
+    return any(p.search(norm) for p in _HUMAN_HELP_PATTERNS)
 
 
 def detect_script_language(text: str, fallback: Language = Language.EN) -> Language:

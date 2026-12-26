@@ -29,3 +29,18 @@ def test_mask_and_unmask_customer_name() -> None:
     assert "[PHONE]" in masked
     assert "[SAVED_ADDRESS]" in masked
     assert unmask_customer_name("Hi [CUSTOMER_NAME]!", "Kavya Sharma") == "Hi Kavya Sharma!"
+
+
+def test_mask_for_llm_catches_first_name_spaced_phone_and_aadhaar() -> None:
+    masked = mask_for_llm(
+        "My name is Rajesh and alt phone 987 654 3210, aadhaar 1234 5678 9012, pin 560038",
+        customer_name="Rajesh Kumar",
+        customer_phone="9999999999",
+    )
+    assert "Rajesh" not in masked
+    assert "987 654 3210" not in masked
+    assert "1234 5678 9012" not in masked
+    assert "560038" in masked
+    assert "[CUSTOMER_NAME]" in masked
+    assert "[PHONE]" in masked
+    assert "[AADHAAR]" in masked

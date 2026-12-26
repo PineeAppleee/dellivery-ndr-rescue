@@ -59,6 +59,8 @@ def test_discount_and_promise_guardrail() -> None:
     assert is_discount_or_refund_request("தள்ளுபடி கொடுத்தால் வாங்குகிறேன்.")
     assert violates_no_promise_policy("Sure, I can give you 10% off on your order!")
     assert violates_no_promise_policy("We will refund your money immediately.")
+    assert violates_no_promise_policy("Sure, I'll give you ₹200 off!")
+    assert violates_no_promise_policy("We will waive the delivery fee — you can't beat that!")
     assert not violates_no_promise_policy("I cannot offer discounts, refunds, or free delivery.")
     assert not violates_no_promise_policy("Main discount ya refund offer nahi kar sakta.")
 

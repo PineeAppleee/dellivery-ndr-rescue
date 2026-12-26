@@ -1,17 +1,17 @@
 const STATE_STYLES: Record<string, string> = {
-  open: "bg-sky-50 text-sky-700 ring-sky-200",
-  awaiting_confirmation: "bg-amber-50 text-amber-800 ring-amber-200",
-  writing: "bg-indigo-50 text-indigo-700 ring-indigo-200",
-  rescued: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  rto: "bg-rose-50 text-rose-700 ring-rose-200",
-  opted_out: "bg-slate-100 text-slate-700 ring-slate-300",
-  closed_abuse: "bg-slate-100 text-slate-600 ring-slate-300",
-  human: "bg-orange-50 text-orange-800 ring-orange-200",
-  succeeded: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  pending: "bg-amber-50 text-amber-800 ring-amber-200",
-  in_flight: "bg-indigo-50 text-indigo-700 ring-indigo-200",
-  unresolved: "bg-rose-50 text-rose-700 ring-rose-200",
-  failed_permanent: "bg-rose-50 text-rose-700 ring-rose-200",
+  open: "border-[#D4D4D4] bg-white text-[#111111]",
+  awaiting_confirmation: "border-[#B45309]/40 bg-[#FFFBEB] text-[#92400E]",
+  writing: "border-[#111111]/40 bg-[#FAFAFA] text-[#111111]",
+  rescued: "border-[#166534]/35 bg-[#F0FDF4] text-[#166534]",
+  rto: "border-[#991B1B]/35 bg-[#FEF2F2] text-[#991B1B]",
+  opted_out: "border-[#D4D4D4] bg-[#FAFAFA] text-[#525252]",
+  closed_abuse: "border-[#D4D4D4] bg-[#FAFAFA] text-[#525252]",
+  human: "border-[#9A3412]/35 bg-[#FFF7ED] text-[#9A3412]",
+  succeeded: "border-[#166534]/35 bg-[#F0FDF4] text-[#166534]",
+  pending: "border-[#B45309]/40 bg-[#FFFBEB] text-[#92400E]",
+  in_flight: "border-[#111111]/40 bg-[#FAFAFA] text-[#111111]",
+  unresolved: "border-[#991B1B]/35 bg-[#FEF2F2] text-[#991B1B]",
+  failed_permanent: "border-[#991B1B]/35 bg-[#FEF2F2] text-[#991B1B]",
 };
 
 const LABELS: Record<string, string> = {
@@ -20,14 +20,17 @@ const LABELS: Record<string, string> = {
   closed_abuse: "Closed (Abuse)",
   failed_permanent: "Failed (4xx)",
   in_flight: "In Flight",
+  rto: "RTO",
 };
 
 export function StatusBadge({ value }: { value: string }) {
-  const cls = STATE_STYLES[value] ?? "bg-slate-100 text-slate-700 ring-slate-200";
+  const cls = STATE_STYLES[value] ?? "border-[#E5E5E5] bg-[#FAFAFA] text-[#525252]";
   const label = LABELS[value] ?? value.replace(/_/g, " ");
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ring-1 ring-inset ${cls}`}
+      className={`inline-flex items-center whitespace-nowrap rounded border px-2 py-0.5 font-mono text-[11px] font-medium leading-4 ${
+        LABELS[value] ? "" : "capitalize"
+      } ${cls}`}
     >
       {label}
     </span>
@@ -41,12 +44,26 @@ const LANG_LABELS: Record<string, string> = {
   ta: "TA (த)",
 };
 
+export function formatLang(lang: string): string {
+  return LANG_LABELS[lang] ?? lang;
+}
+
 export function LangBadge({ lang }: { lang: string }) {
   return (
-    <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
-      {LANG_LABELS[lang] ?? lang}
+    <span className="inline-flex items-center whitespace-nowrap rounded border border-[#E5E5E5] bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[11px] font-normal leading-4 text-[#111111]">
+      {formatLang(lang)}
     </span>
   );
+}
+
+export function formatAction(action: string): string {
+  const map: Record<string, string> = {
+    reattempt: "Re-attempt",
+    address_update: "Address update",
+    prepaid: "Prepaid switch",
+    rto: "RTO",
+  };
+  return map[action] ?? formatReason(action);
 }
 
 export function formatTime(iso: string): string {
@@ -57,13 +74,20 @@ export function formatTime(iso: string): string {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: true,
   });
 }
+
+const ACRONYMS = new Set(["cod", "rto", "ndr", "tms", "awb", "upi", "ist", "pii", "http"]);
 
 export function formatReason(code: string): string {
   return code
     .toLowerCase()
     .split("_")
-    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
+    .map((w) => {
+      if (!w) return "";
+      if (ACRONYMS.has(w)) return w.toUpperCase();
+      return w[0].toUpperCase() + w.slice(1);
+    })
     .join(" ");
 }

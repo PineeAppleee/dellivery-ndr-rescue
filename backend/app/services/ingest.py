@@ -107,6 +107,8 @@ def ingest_ndr_event(
     items = event.get("items") or []
     pref_lang = customer.get("preferred_language")
     lang = normalize_lang(pref_lang)
+    if brand.languages and lang.value not in brand.languages:
+        lang = normalize_lang(brand.languages[0])
 
     is_opted_out = shipment_opted_out
     if not is_opted_out and phone_hash:

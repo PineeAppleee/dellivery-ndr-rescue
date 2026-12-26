@@ -4,7 +4,16 @@ const config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["system-ui", "-apple-system", "Segoe UI", "Roboto", "sans-serif"],
+        serif: ["var(--font-source-serif)", "Georgia", "Cambria", "serif"],
+        sans: ["var(--font-inter)", "system-ui", "-apple-system", "sans-serif"],
+        mono: ["var(--font-jetbrains-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
+      },
+      colors: {
+        ink: "#111111",
+        muted: "#525252",
+        subtle: "#666666",
+        hairline: "#E5E5E5",
+        surface: "#FAFAFA",
       },
     },
   },

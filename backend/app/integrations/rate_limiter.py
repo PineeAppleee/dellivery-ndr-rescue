@@ -56,23 +56,40 @@ class KeyedPriorityRateLimiter:
         async with self._lock:
             now = self._clock()
             waiters = self._waiters.setdefault(key_hash, [])
+            while waiters and waiters[0][2].cancelled():
+                heapq.heappop(waiters)
             if not waiters and self._wait_seconds(key_hash, now) <= 0.0:
                 self._prune(key_hash, now).append(now)
                 return
             self._seq += 1
             fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-            heapq.heappush(waiters, (priority, self._seq, fut))
+            entry = (priority, self._seq, fut)
+            heapq.heappush(waiters, entry)
 
-        while True:
-            async with self._lock:
-                waiters = self._waiters[key_hash]
-                if waiters and waiters[0][2] is fut:
-                    now = self._clock()
-                    delay = self._wait_seconds(key_hash, now)
-                    if delay <= 0.0:
+        try:
+            while True:
+                async with self._lock:
+                    waiters = self._waiters[key_hash]
+                    while waiters and waiters[0][2].cancelled():
                         heapq.heappop(waiters)
-                        self._prune(key_hash, now).append(now)
-                        return
-                else:
-                    delay = 0.05
-            await self._sleep(min(delay, 1.0) if delay > 0 else 0.01)  # type: ignore[misc]
+                    if waiters and waiters[0][2] is fut:
+                        now = self._clock()
+                        delay = self._wait_seconds(key_hash, now)
+                        if delay <= 0.0:
+                            heapq.heappop(waiters)
+                            self._prune(key_hash, now).append(now)
+                            return
+                    else:
+                        delay = 0.05
+                await self._sleep(min(delay, 1.0) if delay > 0 else 0.01)  # type: ignore[misc]
+        except BaseException:
+            async with self._lock:
+                cur_waiters = self._waiters.get(key_hash)
+                if cur_waiters:
+                    try:
+                        cur_waiters.remove(entry)
+                    except ValueError:
+                        pass
+                    else:
+                        heapq.heapify(cur_waiters)
+            raise

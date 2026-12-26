@@ -211,6 +211,31 @@ def opt_out_reply(language: Language) -> str:
     }[language]
 
 
+def opt_out_pending_sync_reply(language: Language) -> str:
+    return {
+        Language.EN: "You have been opted out and we will not message you again. Courier-side sync is still pending and our team will ensure it completes.",
+        Language.HINGLISH: "Aapko opt out kar diya gaya hai aur ab aapko aur message nahi jayenge. Courier system update pending hai; hamari team ise complete karegi.",
+        Language.HI: "आपको ऑप्ट-आउट कर दिया गया है और अब आपको और संदेश नहीं भेजे जाएंगे। कूरियर सिस्टम अपडेट अभी लंबित है; हमारी टीम इसे पूरा करेगी।",
+        Language.TA: "உங்கள் எண் நிறுத்தப்பட்டது; இனி செய்திகள் அனுப்பப்பட மாட்டாது. கூரியர் அமைப்பு புதுப்பிப்பு நிலுவையில் உள்ளது; எங்கள் குழு அதை முடிக்கும்.",
+    }[language]
+
+
+def already_resolved_reply(state: str, language: Language) -> str:
+    if state == "rto":
+        return {
+            Language.EN: "Your order is already confirmed for return (RTO). If you need further help, please contact our support team.",
+            Language.HINGLISH: "Aapka order pehle hi return (RTO) ke liye confirm ho chuka hai. Aur madad ke liye support team se sampark karein.",
+            Language.HI: "आपका ऑर्डर पहले ही रिटर्न (RTO) के लिए कन्फर्म हो चुका है। अधिक सहायता के लिए सपोर्ट टीम से संपर्क करें।",
+            Language.TA: "உங்கள் ஆர்டர் ஏற்கனவே திருப்பி அனுப்ப (RTO) உறுதிப்படுத்தப்பட்டுள்ளது. உதவிக்கு ஆதரவு குழுவைத் தொடர்பு கொள்ளவும்.",
+        }[language]
+    return {
+        Language.EN: "Your delivery update is already confirmed. If you need any further changes, please contact our support team.",
+        Language.HINGLISH: "Aapka delivery update pehle hi confirm ho chuka hai. Aur badlaav ke liye support team se sampark karein.",
+        Language.HI: "आपका डिलीवरी अपडेट पहले ही कन्फर्म हो चुका है। किसी अन्य बदलाव के लिए सपोर्ट टीम से संपर्क करें।",
+        Language.TA: "உங்கள் டெலிவரி புதுப்பிப்பு ஏற்கனவே உறுதிப்படுத்தப்பட்டுள்ளது. மேலும் மாற்றங்களுக்கு ஆதரவு குழுவைத் தொடர்பு கொள்ளவும்.",
+    }[language]
+
+
 def close_abuse_reply(language: Language) -> str:
     return {
         Language.EN: "I am sorry for the frustration. I am ending this chat politely. If you need help later, our support team can assist you.",
@@ -231,10 +256,55 @@ def no_promise_reply(language: Language) -> str:
 
 def redirect_reply(language: Language) -> str:
     return {
-        Language.EN: "I can only help with your pending delivery. Please share a preferred delivery date/slot, updated address, prepaid switch, or return request.",
-        Language.HINGLISH: "Main sirf aapki pending delivery mein madad kar sakta hoon. Please date/slot, naya address, prepaid switch ya return request batayein.",
-        Language.HI: "मैं केवल आपकी लंबित डिलीवरी में मदद कर सकता हूँ। कृपया तारीख/स्लॉट, नया पता, प्रीपेड भुगतान या रिटर्न के बारे में बताएं।",
-        Language.TA: "உங்கள் நிலுவையிலுள்ள டெலிவரிக்கு மட்டுமே என்னால் உதவ முடியும். தேதி/நேரம், புதிய முகவரி, ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல் பற்றி தெரிவிக்கவும்.",
+        Language.EN: "I can only help with your pending delivery. Please share a preferred delivery date/slot, updated address, prepaid switch, or return request. Reply 'human' if you'd like our support team to help.",
+        Language.HINGLISH: "Main sirf aapki pending delivery mein madad kar sakta hoon. Please date/slot, naya address, prepaid switch ya return request batayein. Agar human support chahiye toh 'human' likhein.",
+        Language.HI: "मैं केवल आपकी लंबित डिलीवरी में मदद कर सकता हूँ। कृपया तारीख/स्लॉट, नया पता, प्रीपेड भुगतान या रिटर्न के बारे में बताएं। यदि आपको हमारी सपोर्ट टीम से बात करनी हो तो 'human' लिखें।",
+        Language.TA: "உங்கள் நிலுவையிலுள்ள டெலிவரிக்கு மட்டுமே என்னால் உதவ முடியும். தேதி/நேரம், புதிய முகவரி, ஆன்லைன் கட்டணம் அல்லது திருப்பி அனுப்புதல் பற்றி தெரிவிக்கவும். ஆதரவு குழுவின் உதவிக்கு 'human' என அனுப்பவும்.",
+    }[language]
+
+
+def human_handover_reply(language: Language) -> str:
+    return {
+        Language.EN: "Sure, I am connecting you to our human support team. They will review this conversation and follow up with you shortly.",
+        Language.HINGLISH: "Zaroor, main aapko hamari human support team se connect kar raha hoon. Woh yeh chat dekh kar jald reply karenge.",
+        Language.HI: "जी ज़रूर, मैं आपको हमारी सपोर्ट टीम से जोड़ रहा हूँ। वे यह चैट देखकर शीघ्र ही आपसे संपर्क करेंगे।",
+        Language.TA: "நிச்சயமாக, நான் உங்களை எங்கள் ஆதரவு குழுவுடன் இணைக்கிறேன். அவர்கள் இந்த உரையாடலைப் பார்த்து விரைவில் பதிலளிப்பார்கள்.",
+    }[language]
+
+
+def quota_fallback_reply(language: Language) -> str:
+    return {
+        Language.EN: "Our automated assistant is temporarily busy right now. Please try again in a moment, or reply 'human' to reach our support team.",
+        Language.HINGLISH: "Hamara automated assistant abhi temporarily busy hai. Please thodi der baad dobara try karein, ya human support ke liye 'human' likhein.",
+        Language.HI: "हमारा स्वचालित सहायक अभी अस्थायी रूप से व्यस्त है। कृपया थोड़ी देर बाद फिर प्रयास करें, या सपोर्ट टीम से बात करने के लिए 'human' लिखें।",
+        Language.TA: "எங்கள் தானியங்கி உதவியாளர் தற்போது தற்காலிகமாக பிஸியாக உள்ளார். சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும், அல்லது ஆதரவு குழுவிற்கு 'human' என அனுப்பவும்.",
+    }[language]
+
+
+def llm_unavailable_reply(language: Language) -> str:
+    return {
+        Language.EN: "I am having trouble replying right now. Your message has been saved — please try again shortly, or reply 'human' for our support team.",
+        Language.HINGLISH: "Abhi reply karne mein dikkat aa rahi hai. Aapka message save ho gaya hai — please thodi der baad try karein, ya support team ke liye 'human' likhein.",
+        Language.HI: "अभी उत्तर देने में समस्या आ रही है। आपका संदेश सहेज लिया गया है — कृपया थोड़ी देर बाद प्रयास करें, या सपोर्ट टीम के लिए 'human' लिखें।",
+        Language.TA: "தற்போது பதிலளிப்பதில் சிக்கல் உள்ளது. உங்கள் செய்தி சேமிக்கப்பட்டுள்ளது — சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும், அல்லது ஆதரவு குழுவிற்கு 'human' என அனுப்பவும்.",
+    }[language]
+
+
+def daily_limit_reply(language: Language) -> str:
+    return {
+        Language.EN: "You have reached today's automated message limit for this delivery chat. Our support team can help if you still need assistance.",
+        Language.HINGLISH: "Is delivery chat ki aaj ki automated message limit poori ho gayi hai. Agar aur madad chahiye toh hamari support team assist karegi.",
+        Language.HI: "इस डिलीवरी चैट के लिए आज की स्वचालित संदेश सीमा पूरी हो गई है। अधिक सहायता के लिए हमारी सपोर्ट टीम मदद करेगी।",
+        Language.TA: "இந்த டெலிவரி அரட்டைக்கான இன்றைய தானியங்கி செய்தி வரம்பு முடிவடைந்தது. மேலும் உதவிக்கு எங்கள் ஆதரவு குழு உதவும்.",
+    }[language]
+
+
+def address_prompt_reply(language: Language) -> str:
+    return {
+        Language.EN: "Please share your complete delivery address including house number, nearby landmark, and 6-digit pincode.",
+        Language.HINGLISH: "Please apna poora address, house number, landmark aur 6-digit pincode bhej dein.",
+        Language.HI: "कृपया अपना पूरा पता, मकान नंबर, नज़दीकी लैंडमार्क और 6 अंकों का पिनकोड भेजें।",
+        Language.TA: "தயவுசெய்து வீட்டு எண், அருகிலுள்ள அடையாளம் மற்றும் 6 இலக்க பின்கோட்டுடன் முழு முகவரியை அனுப்பவும்.",
     }[language]
 
 

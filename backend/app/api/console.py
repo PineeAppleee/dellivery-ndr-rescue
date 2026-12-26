@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import statistics
+import time
 import uuid
+from collections import deque
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_app_settings, get_db
+from app.api.deps import get_app_settings, get_cipher, get_db
 from app.config import Settings
 from app.db.models import (
     Brand,
@@ -21,11 +23,36 @@ from app.db.models import (
     User,
 )
 from app.domain.types import ConversationState
-from app.security import sign_session, verify_password, verify_session
+from app.security import FieldCipher, sign_session, verify_password, verify_session
+from app.services.demo import create_demo_workspace, reset_demo_tenant
 
 router = APIRouter(prefix="/v1", tags=["console"])
 
 SESSION_COOKIE = "ndr_session"
+_LOGIN_LIMIT_PER_MIN = 10
+_login_hits: dict[str, deque[float]] = {}
+_demo_hits: dict[str, deque[float]] = {}
+
+
+def _check_window_hits(store: dict[str, deque[float]], key: str, limit: int, detail: str) -> None:
+    now = time.monotonic()
+    cutoff = now - 60.0
+    if len(store) > 5000:
+        stale = [k for k, v in store.items() if not v or v[-1] <= cutoff]
+        for k in stale:
+            store.pop(k, None)
+    dq = store.setdefault(key, deque())
+    while dq and dq[0] <= cutoff:
+        dq.popleft()
+    if len(dq) >= limit:
+        raise HTTPException(status_code=429, detail=detail)
+    dq.append(now)
+
+
+def _check_login_rate_limit(key: str) -> None:
+    _check_window_hits(
+        _login_hits, key, _LOGIN_LIMIT_PER_MIN, "Too many login attempts. Please wait."
+    )
 
 
 class LoginRequest(BaseModel):
@@ -35,6 +62,14 @@ class LoginRequest(BaseModel):
 
 class HumanReplyRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("text")
+    @classmethod
+    def _reject_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Message cannot be blank")
+        return stripped
 
 
 class BrandUpdateRequest(BaseModel):
@@ -72,12 +107,19 @@ def require_admin(user: User = Depends(require_user)) -> User:
 @router.post("/auth/login")
 def login(
     body: LoginRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> dict[str, str]:
+    client_ip = request.client.host if request.client else "unknown"
+    _check_login_rate_limit(f"{client_ip}:{body.email.strip().lower()}")
     user = db.execute(select(User).where(User.email == body.email.lower())).scalar_one_or_none()
-    if user is None or not verify_password(body.password, user.password_hash):
+    if (
+        user is None
+        or user.role == "demo"
+        or not verify_password(body.password, user.password_hash)
+    ):
         raise HTTPException(status_code=401, detail="Invalid email or password")
     token = sign_session({"uid": str(user.id), "role": user.role}, settings.session_secret)
     response.set_cookie(
@@ -89,6 +131,78 @@ def login(
         max_age=86400,
     )
     return {"email": user.email, "role": user.role}
+
+
+@router.get("/auth/config")
+def auth_config(settings: Settings = Depends(get_app_settings)) -> dict[str, bool]:
+    return {"demo_enabled": settings.enable_demo_mode}
+
+
+@router.post("/auth/demo")
+def start_demo(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    cipher: FieldCipher = Depends(get_cipher),
+) -> dict[str, object]:
+    if not settings.enable_demo_mode:
+        raise HTTPException(status_code=404, detail="Demo mode is disabled")
+    client_ip = request.client.host if request.client else "unknown"
+    _check_window_hits(
+        _demo_hits,
+        f"create:{client_ip}",
+        settings.demo_create_rate_limit_per_min,
+        "Too many demo sessions started. Please wait a minute.",
+    )
+    try:
+        demo_user = create_demo_workspace(db, cipher, settings)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    ttl = max(1, settings.demo_ttl_hours) * 3600
+    token = sign_session(
+        {"uid": str(demo_user.id), "role": demo_user.role},
+        settings.session_secret,
+        ttl_seconds=ttl,
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=(settings.app_env == "production"),
+        max_age=ttl,
+    )
+    return {
+        "id": str(demo_user.id),
+        "email": demo_user.email,
+        "role": demo_user.role,
+        "is_demo": True,
+    }
+
+
+@router.post("/demo/reset")
+def reset_demo(
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    cipher: FieldCipher = Depends(get_cipher),
+) -> dict[str, str]:
+    if not settings.enable_demo_mode:
+        raise HTTPException(status_code=404, detail="Demo mode is disabled")
+    if user.role != "demo":
+        raise HTTPException(status_code=403, detail="Demo session required")
+    _check_window_hits(
+        _demo_hits,
+        f"reset:{user.id}",
+        settings.demo_create_rate_limit_per_min,
+        "Please wait before resetting demo data again.",
+    )
+    try:
+        reset_demo_tenant(db, user, cipher, settings)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"status": "reset"}
 
 
 _ALLOWED_TONES = frozenset({"warm_concise", "formal", "friendly"})
@@ -112,8 +226,13 @@ def logout(response: Response, settings: Settings = Depends(get_app_settings)) -
 
 
 @router.get("/auth/me")
-def me(user: User = Depends(require_user)) -> dict[str, str]:
-    return {"id": str(user.id), "email": user.email, "role": user.role}
+def me(user: User = Depends(require_user)) -> dict[str, object]:
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "role": user.role,
+        "is_demo": user.role == "demo",
+    }
 
 
 @router.get("/conversations")
@@ -280,8 +399,15 @@ def takeover_conversation(
     conv = db.get(Conversation, _parse_uuid(conversation_id, "conversation_id"))
     if conv is None or (user.tenant_id is not None and conv.tenant_id != user.tenant_id):
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if conv.state in (ConversationState.OPTED_OUT.value, ConversationState.CLOSED_ABUSE.value):
-        raise HTTPException(status_code=409, detail="Cannot take over a closed conversation")
+    if conv.state in (
+        ConversationState.OPTED_OUT.value,
+        ConversationState.CLOSED_ABUSE.value,
+        ConversationState.WRITING.value,
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot take over while conversation is closed or writing to TMS",
+        )
     conv.human_takeover = True
     conv.assigned_user_id = user.id
     conv.state = ConversationState.HUMAN.value
@@ -339,8 +465,14 @@ def human_reply(
     if conv is None or (user.tenant_id is not None and conv.tenant_id != user.tenant_id):
         raise HTTPException(status_code=404, detail="Conversation not found")
     shipment = db.get(Shipment, conv.shipment_id)
-    if conv.state == ConversationState.OPTED_OUT.value or (shipment and shipment.opted_out):
-        raise HTTPException(status_code=409, detail="Customer has opted out; messaging blocked")
+    if conv.state in (ConversationState.OPTED_OUT.value, ConversationState.CLOSED_ABUSE.value) or (
+        shipment and shipment.opted_out
+    ):
+        raise HTTPException(status_code=409, detail="Conversation is closed; messaging blocked")
+    conv.human_takeover = True
+    conv.assigned_user_id = user.id
+    if conv.state not in (ConversationState.RESCUED.value, ConversationState.RTO.value):
+        conv.state = ConversationState.HUMAN.value
     msg = Message(
         conversation_id=conv.id,
         role="human",
@@ -407,6 +539,7 @@ def get_metrics(
         (_as_utc(c.resolved_at) - _as_utc(c.created_at)).total_seconds() / 60.0
         for c in convs
         if c.resolved_at is not None
+        and c.state in (ConversationState.RESCUED.value, ConversationState.RTO.value)
     ]
     median_ttr_min = round(statistics.median(durations_min), 2) if durations_min else 0.0
     cost_per_rescue = round(total_cost_inr / rescued, 2) if rescued > 0 else 0.0
@@ -462,6 +595,8 @@ def update_brand(
             raise HTTPException(status_code=400, detail="Invalid tone")
         brand.tone = body.tone
     if body.allowed_actions is not None:
+        if not body.allowed_actions:
+            raise HTTPException(status_code=400, detail="At least one allowed action is required")
         invalid_actions = set(body.allowed_actions) - _ALLOWED_ACTIONS
         if invalid_actions:
             raise HTTPException(
@@ -469,6 +604,8 @@ def update_brand(
             )
         brand.allowed_actions = list(dict.fromkeys(body.allowed_actions))
     if body.languages is not None:
+        if not body.languages:
+            raise HTTPException(status_code=400, detail="At least one language is required")
         invalid_langs = set(body.languages) - _ALLOWED_LANGS
         if invalid_langs:
             raise HTTPException(

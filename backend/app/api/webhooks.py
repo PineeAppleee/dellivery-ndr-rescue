@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_app_settings, get_cipher, get_db
 from app.config import Settings
 from app.db.models import Tenant
+from app.domain.rules import is_valid_awb
 from app.security import FieldCipher
 from app.services.ingest import get_or_create_tenant, ingest_ndr_event
 
@@ -32,6 +33,8 @@ def tms_webhook(
     event = payload.get("data") if isinstance(payload.get("data"), dict) else payload
     if not isinstance(event, dict) or not event.get("awb") or not event.get("ndr_id"):
         raise HTTPException(status_code=400, detail="Missing awb or ndr_id")
+    if not is_valid_awb(str(event["awb"])):
+        raise HTTPException(status_code=400, detail="Invalid awb format")
 
     tenant = None
     if settings.default_tms_api_key:

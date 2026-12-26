@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
 
     app_env: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
@@ -28,14 +28,25 @@ class Settings(BaseSettings):
 
     llm_provider: Literal["gemini", "heuristic"] = "gemini"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_min_interval_seconds: float = 0.5
-    gemini_timeout_seconds: float = 20.0
+    gemini_timeout_seconds: float = 10.0
+    gemini_max_output_tokens: int = 256
+    gemini_thinking_level: str = "minimal"
+    llm_history_max_messages: int = Field(default=6, ge=0, le=20)
+    llm_history_max_chars_per_message: int = Field(default=500, ge=50, le=2000)
     estimated_input_cost_inr_per_1m: float = 25.0
     estimated_output_cost_inr_per_1m: float = 200.0
     estimated_message_cost_inr: float = 0.80
 
     enable_eval_hooks: bool = False
+    enable_demo_mode: bool = False
+    demo_use_gemini: bool = False
+    demo_gemini_max_calls_per_tenant: int = Field(default=10, ge=0, le=100)
+    demo_ttl_hours: int = 2
+    demo_create_rate_limit_per_min: int = 5
+    demo_max_active_tenants: int = 50
+    demo_chat_rate_limit_per_min: int = 10
     enable_poller: bool = False
     poll_interval_seconds: int = 120
     enable_reminders: bool = True
@@ -44,7 +55,9 @@ class Settings(BaseSettings):
     data_retention_days: int = 30
 
     max_request_body_bytes: int = 65536
+    max_customer_message_chars: int = Field(default=1000, ge=100, le=4000)
     chat_rate_limit_per_min: int = 20
+    chat_max_messages_per_conversation_per_day: int = Field(default=30, ge=1, le=500)
 
     seed_admin_email: str = "admin@dellivery.example"
     seed_admin_password: str = "change-me-admin"

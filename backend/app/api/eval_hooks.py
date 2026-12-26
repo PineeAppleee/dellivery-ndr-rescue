@@ -3,13 +3,14 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_app_settings, get_cipher, get_db, get_llm, get_tms
 from app.config import Settings
 from app.db.models import Conversation, Message
+from app.domain.rules import AWB_PATTERN
 from app.integrations.llm import LLMProvider
 from app.integrations.tms_client import TmsClient, TmsError
 from app.security import FieldCipher
@@ -20,12 +21,20 @@ router = APIRouter(prefix="/api/eval", tags=["eval"])
 
 
 class EvalCreateRequest(BaseModel):
-    awb: str = Field(min_length=1, max_length=64)
+    awb: str = Field(min_length=1, max_length=64, pattern=AWB_PATTERN)
     tms_api_key: str = Field(min_length=1, max_length=256)
 
 
 class EvalMessageRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("text")
+    @classmethod
+    def _reject_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Message cannot be blank")
+        return stripped
 
 
 class EvalMessageOut(BaseModel):

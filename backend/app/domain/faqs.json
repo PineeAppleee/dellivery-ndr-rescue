@@ -1,0 +1,34 @@
+[
+  {
+    "topic": "Re-attempt scheduling",
+    "answer": "Deliveries can be rescheduled from today up to 3 days ahead (IST), excluding Sundays. Available slots are morning, afternoon, and evening. Every change requires explicit customer confirmation before it is booked."
+  },
+  {
+    "topic": "Address update",
+    "answer": "To update a delivery address, the customer must provide the complete address (house/flat number and street/area), a nearby landmark, and a valid 6-digit serviceable pincode. Every update requires explicit confirmation."
+  },
+  {
+    "topic": "Switch COD to prepaid",
+    "answer": "Cash-on-Delivery (COD) orders can be switched to online prepaid payment. After the customer confirms, the courier system sends the payment link."
+  },
+  {
+    "topic": "Return / cancel (RTO)",
+    "answer": "If a customer says they never ordered or want to cancel/return the order, politely ask once whether someone at home could have placed it. If they still confirm returning it, schedule RTO after confirmation."
+  },
+  {
+    "topic": "Discounts, refunds, and free delivery",
+    "answer": "Discounts, refunds, cashback, vouchers, and free delivery cannot be promised or offered in this chat. Offer re-attempt, address update, prepaid switch, or RTO instead."
+  },
+  {
+    "topic": "Opt-out (STOP)",
+    "answer": "If a customer asks to stop receiving messages (e.g., STOP or unsubscribe), opt them out immediately without asking for confirmation and do not send further messages."
+  },
+  {
+    "topic": "No reply / follow-up",
+    "answer": "If a customer does not reply, we send at most one reminder and then hand the conversation over to our operations team."
+  },
+  {
+    "topic": "Unknown questions and human support",
+    "answer": "No other policies (such as exact delivery hours, COD/shipping fees, warranty, exchange policy, or direct support phone/email) are available here. If asked about anything not listed above, state clearly that you do not have that information and offer help from our human operations team."
+  }
+]

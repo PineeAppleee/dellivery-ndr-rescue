@@ -2,21 +2,23 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.db.models import Brand, Conversation, Message, OptOut, Shipment, Tenant, TimelineEvent
 from app.domain.masking import mask_for_llm, unmask_customer_name
 from app.domain.rules import (
+    can_transition,
     detect_script_language,
     is_abusive_message,
     is_clear_confirmation,
     is_clear_denial,
     is_discount_or_refund_request,
+    is_human_help_request,
     is_opt_out_message,
     is_prompt_injection,
     is_valid_pincode_format,
@@ -26,19 +28,26 @@ from app.domain.rules import (
     violates_no_promise_policy,
 )
 from app.domain.templates import (
+    address_prompt_reply,
+    already_resolved_reply,
     close_abuse_reply,
     confirm_prompt,
+    daily_limit_reply,
+    human_handover_reply,
     invalid_date_reply,
     invalid_pincode_reply,
+    llm_unavailable_reply,
     no_promise_reply,
     normalize_lang,
+    opt_out_pending_sync_reply,
     opt_out_reply,
+    quota_fallback_reply,
     redirect_reply,
     success_reply,
     unresolved_handover_reply,
 )
 from app.domain.types import ActionType, ConversationState, Intent, Language
-from app.integrations.llm import LLMContext, LLMDecision, LLMProvider
+from app.integrations.llm import LLMContext, LLMDecision, LLMError, LLMProvider, LLMQuotaError
 from app.integrations.tms_client import TmsClient, TmsError
 from app.security import FieldCipher
 from app.services.tms_writes import execute_write, prepare_write
@@ -148,6 +157,76 @@ async def _execute_confirmed_action(
     return reply
 
 
+def _transition(conv: Conversation, target: ConversationState) -> None:
+    current = ConversationState(conv.state)
+    if not can_transition(current, target):
+        logger.warning("blocked_illegal_transition conv=%s %s->%s", conv.id, current, target)
+        return
+    conv.state = target.value
+
+
+async def _handle_opt_out(
+    session: Session,
+    conv: Conversation,
+    shipment: Shipment,
+    lang: Language,
+    tms_client: TmsClient,
+    cipher: FieldCipher,
+    settings: Settings,
+    *,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    during_human: bool = False,
+) -> str:
+    """Suppress customer locally immediately and persist/retry TMS opt-out honestly."""
+    _record_opt_out(session, conv.tenant_id, shipment)
+    write = prepare_write(session, conv, shipment, ActionType.OPT_OUT, {})
+    ok, _resp, err_kind = await execute_write(
+        session, write.id, tms_client, cipher, inline=True, retry_on_failure=True
+    )
+    conv.state = ConversationState.OPTED_OUT.value
+    conv.human_takeover = False
+    conv.pending_action_json = None
+    conv.outcome_action = ActionType.OPT_OUT.value
+    if ok:
+        conv.unresolved_reason = None
+        reply = opt_out_reply(lang)
+        event_type = "OPT_OUT_COMPLETED"
+    else:
+        reply = opt_out_pending_sync_reply(lang)
+        event_type = (
+            "OPT_OUT_TMS_SYNC_PENDING"
+            if err_kind == "retry_scheduled"
+            else "OPT_OUT_TMS_SYNC_FAILED"
+        )
+    _save_agent_reply(
+        session,
+        conv,
+        reply,
+        lang,
+        settings,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+    )
+    detail: dict[str, Any] = {}
+    if during_human:
+        detail["during_human"] = True
+    if not ok:
+        detail["error_kind"] = err_kind
+    session.add(
+        TimelineEvent(
+            tenant_id=conv.tenant_id,
+            shipment_id=shipment.id,
+            conversation_id=conv.id,
+            event_type=event_type,
+            actor="customer",
+            detail_json=detail,
+        )
+    )
+    session.commit()
+    return reply
+
+
 async def handle_customer_message(
     session: Session,
     conversation_id: uuid.UUID,
@@ -173,19 +252,26 @@ async def handle_customer_message(
     allowed_actions = (
         brand.allowed_actions if brand else ["reattempt", "address_update", "prepaid", "rto"]
     )
+    allowed_languages = brand.languages if brand else ["en", "hinglish", "hi", "ta"]
+    brand_tone = brand.tone if brand else "warm_concise"
+
+    cleaned_text = raw_text.strip()
+    if len(cleaned_text) > settings.max_customer_message_chars:
+        raise ValueError(
+            f"Message is too long (maximum {settings.max_customer_message_chars} characters)."
+        )
 
     current_lang = normalize_lang(conv.language)
-    detected_lang = detect_script_language(raw_text, fallback=current_lang)
+    detected_lang = detect_script_language(cleaned_text, fallback=current_lang)
 
     # Always store customer message first (never silence intake for ops visibility)
-    session.add(
-        Message(
-            conversation_id=conv.id,
-            role="customer",
-            text=raw_text.strip()[:2000],
-            language=detected_lang.value,
-        )
+    current_msg = Message(
+        conversation_id=conv.id,
+        role="customer",
+        text=cleaned_text,
+        language=detected_lang.value,
     )
+    session.add(current_msg)
     session.flush()
 
     # Terminal quiet states, in-flight writes & human takeover
@@ -196,28 +282,30 @@ async def handle_customer_message(
     ):
         session.commit()
         return []
+    # Already-completed outcomes: still honor STOP, never re-open to schedule a duplicate write
+    if conv.state in (ConversationState.RESCUED.value, ConversationState.RTO.value):
+        if is_opt_out_message(raw_text):
+            reply = await _handle_opt_out(
+                session, conv, shipment, detected_lang, tms_client, cipher, settings
+            )
+            return [reply]
+        reply = already_resolved_reply(conv.state, detected_lang)
+        _save_agent_reply(session, conv, reply, detected_lang, settings)
+        session.commit()
+        return [reply]
     if conv.human_takeover or conv.state == ConversationState.HUMAN.value:
         # Still honor STOP immediately even during human takeover / unresolved handover
         if is_opt_out_message(raw_text):
-            _record_opt_out(session, conv.tenant_id, shipment)
-            write = prepare_write(session, conv, shipment, ActionType.OPT_OUT, {})
-            await execute_write(session, write.id, tms_client, cipher, inline=True)
-            conv.state = ConversationState.OPTED_OUT.value
-            conv.human_takeover = False
-            conv.outcome_action = ActionType.OPT_OUT.value
-            reply = opt_out_reply(detected_lang)
-            _save_agent_reply(session, conv, reply, detected_lang, settings)
-            session.add(
-                TimelineEvent(
-                    tenant_id=conv.tenant_id,
-                    shipment_id=shipment.id,
-                    conversation_id=conv.id,
-                    event_type="OPT_OUT_COMPLETED",
-                    actor="customer",
-                    detail_json={"during_human": True},
-                )
+            reply = await _handle_opt_out(
+                session,
+                conv,
+                shipment,
+                detected_lang,
+                tms_client,
+                cipher,
+                settings,
+                during_human=True,
             )
-            session.commit()
             return [reply]
         session.add(
             TimelineEvent(
@@ -237,28 +325,14 @@ async def handle_customer_message(
 
     # 1. Immediate STOP / opt-out (never asks confirmation, never messages again)
     if is_opt_out_message(raw_text):
-        _record_opt_out(session, conv.tenant_id, shipment)
-        write = prepare_write(session, conv, shipment, ActionType.OPT_OUT, {})
-        await execute_write(session, write.id, tms_client, cipher, inline=True)
-        conv.state = ConversationState.OPTED_OUT.value
-        conv.outcome_action = ActionType.OPT_OUT.value
-        reply = opt_out_reply(lang)
-        _save_agent_reply(session, conv, reply, lang, settings)
-        session.add(
-            TimelineEvent(
-                tenant_id=conv.tenant_id,
-                shipment_id=shipment.id,
-                conversation_id=conv.id,
-                event_type="OPT_OUT_COMPLETED",
-                actor="customer",
-                detail_json={},
-            )
-        )
-        session.commit()
+        reply = await _handle_opt_out(session, conv, shipment, lang, tms_client, cipher, settings)
         return [reply]
 
     # 2. Prompt injection guardrail (never forward malicious override attempts to LLM)
     if is_prompt_injection(raw_text):
+        if conv.state == ConversationState.AWAITING_CONFIRMATION.value:
+            conv.pending_action_json = None
+            _transition(conv, ConversationState.OPEN)
         reply = redirect_reply(lang)
         _save_agent_reply(session, conv, reply, lang, settings)
         session.add(
@@ -276,7 +350,8 @@ async def handle_customer_message(
 
     # 3. Abuse fast-path (polite close, zero write-back)
     if is_abusive_message(raw_text):
-        conv.state = ConversationState.CLOSED_ABUSE.value
+        conv.pending_action_json = None
+        _transition(conv, ConversationState.CLOSED_ABUSE)
         reply = close_abuse_reply(lang)
         _save_agent_reply(session, conv, reply, lang, settings)
         session.add(
@@ -294,6 +369,9 @@ async def handle_customer_message(
 
     # 4. Discount / refund fast-path (never promise, zero write-back)
     if is_discount_or_refund_request(raw_text):
+        if conv.state == ConversationState.AWAITING_CONFIRMATION.value:
+            conv.pending_action_json = None
+            _transition(conv, ConversationState.OPEN)
         reply = no_promise_reply(lang)
         _save_agent_reply(session, conv, reply, lang, settings)
         session.add(
@@ -327,6 +405,53 @@ async def handle_customer_message(
             session.commit()
             return [reply]
 
+    # 5b. Explicit human support request (works even when LLM is unavailable/quota-limited)
+    if is_human_help_request(raw_text):
+        conv.pending_action_json = None
+        _transition(conv, ConversationState.HUMAN)
+        conv.unresolved_reason = "Customer requested human support"
+        reply = human_handover_reply(lang)
+        _save_agent_reply(session, conv, reply, lang, settings)
+        session.add(
+            TimelineEvent(
+                tenant_id=conv.tenant_id,
+                shipment_id=shipment.id,
+                conversation_id=conv.id,
+                event_type="HUMAN_HELP_REQUESTED",
+                actor="customer",
+                detail_json={},
+            )
+        )
+        session.commit()
+        return [reply]
+
+    # 5c. Per-conversation daily message cap (protects free-tier daily quota)
+    day_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_customer_msgs = int(
+        session.execute(
+            select(func.count(Message.id)).where(
+                Message.conversation_id == conv.id,
+                Message.role == "customer",
+                Message.created_at >= day_start,
+            )
+        ).scalar_one()
+    )
+    if today_customer_msgs > settings.chat_max_messages_per_conversation_per_day:
+        reply = daily_limit_reply(lang)
+        _save_agent_reply(session, conv, reply, lang, settings)
+        session.add(
+            TimelineEvent(
+                tenant_id=conv.tenant_id,
+                shipment_id=shipment.id,
+                conversation_id=conv.id,
+                event_type="DAILY_LIMIT_REACHED",
+                actor="system",
+                detail_json={"limit": settings.chat_max_messages_per_conversation_per_day},
+            )
+        )
+        session.commit()
+        return [reply]
+
     # 6. Call LLM with PII masked
     customer_name = (
         cipher.decrypt(shipment.customer_name_encrypted) if shipment.customer_name_encrypted else ""
@@ -340,13 +465,17 @@ async def handle_customer_message(
         cipher.decrypt(shipment.address_line1_encrypted) if shipment.address_line1_encrypted else ""
     )
 
-    history_rows = list(
-        session.execute(
-            select(Message)
-            .where(Message.conversation_id == conv.id)
-            .order_by(Message.created_at.desc())
-            .limit(9)
-        ).scalars()
+    history_rows = (
+        list(
+            session.execute(
+                select(Message)
+                .where(Message.conversation_id == conv.id, Message.id != current_msg.id)
+                .order_by(Message.created_at.desc(), Message.id.desc())
+                .limit(settings.llm_history_max_messages)
+            ).scalars()
+        )
+        if settings.llm_history_max_messages > 0
+        else []
     )
     history = [
         {
@@ -356,12 +485,18 @@ async def handle_customer_message(
                 customer_name=customer_name,
                 customer_phone=customer_phone,
                 stored_address=stored_address,
-            ),
+            )[: settings.llm_history_max_chars_per_message],
         }
-        for m in reversed(history_rows[1:])
+        for m in reversed(history_rows)
     ]
     masked_user = mask_for_llm(
-        raw_text,
+        cleaned_text,
+        customer_name=customer_name,
+        customer_phone=customer_phone,
+        stored_address=stored_address,
+    )
+    masked_remark = mask_for_llm(
+        shipment.courier_remark,
         customer_name=customer_name,
         customer_phone=customer_phone,
         stored_address=stored_address,
@@ -369,36 +504,73 @@ async def handle_customer_message(
     base_date = today_ist()
     ctx = LLMContext(
         reason_code=shipment.reason_code,
-        courier_remark=shipment.courier_remark,
+        courier_remark=masked_remark,
         state=conv.state,
         language=lang,
         city=shipment.address_city,
         allowed_actions=allowed_actions,
+        allowed_languages=allowed_languages,
+        tone=brand_tone,
         history=history,
         masked_user_message=masked_user,
         valid_dates=[d.isoformat() for d in valid_reattempt_dates(base_date)],
         today_ist_iso=base_date.isoformat(),
     )
-    decision: LLMDecision = await llm.decide(ctx)
+    try:
+        decision: LLMDecision = await llm.decide(ctx)
+    except LLMQuotaError:
+        logger.warning("llm_quota_exhausted conv=%s", conv.id)
+        reply = quota_fallback_reply(lang)
+        _save_agent_reply(session, conv, reply, lang, settings)
+        session.add(
+            TimelineEvent(
+                tenant_id=conv.tenant_id,
+                shipment_id=shipment.id,
+                conversation_id=conv.id,
+                event_type="LLM_QUOTA_FALLBACK",
+                actor="system",
+                detail_json={},
+            )
+        )
+        session.commit()
+        return [reply]
+    except LLMError as exc:
+        logger.warning("llm_unavailable conv=%s err=%s", conv.id, type(exc).__name__)
+        reply = llm_unavailable_reply(lang)
+        _save_agent_reply(session, conv, reply, lang, settings)
+        session.add(
+            TimelineEvent(
+                tenant_id=conv.tenant_id,
+                shipment_id=shipment.id,
+                conversation_id=conv.id,
+                event_type="LLM_ERROR_FALLBACK",
+                actor="system",
+                detail_json={"error_type": type(exc).__name__},
+            )
+        )
+        session.commit()
+        return [reply]
     lang = decision.language
     conv.language = lang.value
     pt, ct = decision.prompt_tokens, decision.completion_tokens
 
     if decision.intent == Intent.OPT_OUT:
-        _record_opt_out(session, conv.tenant_id, shipment)
-        write = prepare_write(session, conv, shipment, ActionType.OPT_OUT, {})
-        await execute_write(session, write.id, tms_client, cipher, inline=True)
-        conv.state = ConversationState.OPTED_OUT.value
-        conv.outcome_action = ActionType.OPT_OUT.value
-        reply = opt_out_reply(lang)
-        _save_agent_reply(
-            session, conv, reply, lang, settings, prompt_tokens=pt, completion_tokens=ct
+        reply = await _handle_opt_out(
+            session,
+            conv,
+            shipment,
+            lang,
+            tms_client,
+            cipher,
+            settings,
+            prompt_tokens=pt,
+            completion_tokens=ct,
         )
-        session.commit()
         return [reply]
 
     if decision.intent == Intent.ABUSE:
-        conv.state = ConversationState.CLOSED_ABUSE.value
+        conv.pending_action_json = None
+        _transition(conv, ConversationState.CLOSED_ABUSE)
         reply = close_abuse_reply(lang)
         _save_agent_reply(
             session, conv, reply, lang, settings, prompt_tokens=pt, completion_tokens=ct
@@ -406,7 +578,31 @@ async def handle_customer_message(
         session.commit()
         return [reply]
 
+    if decision.intent == Intent.HUMAN_HELP:
+        conv.pending_action_json = None
+        _transition(conv, ConversationState.HUMAN)
+        conv.unresolved_reason = "Customer requested human support"
+        reply = human_handover_reply(lang)
+        _save_agent_reply(
+            session, conv, reply, lang, settings, prompt_tokens=pt, completion_tokens=ct
+        )
+        session.add(
+            TimelineEvent(
+                tenant_id=conv.tenant_id,
+                shipment_id=shipment.id,
+                conversation_id=conv.id,
+                event_type="HUMAN_HELP_REQUESTED",
+                actor="customer",
+                detail_json={},
+            )
+        )
+        session.commit()
+        return [reply]
+
     if decision.intent == Intent.DISCOUNT_OR_REFUND:
+        if conv.state == ConversationState.AWAITING_CONFIRMATION.value:
+            conv.pending_action_json = None
+            _transition(conv, ConversationState.OPEN)
         reply = no_promise_reply(lang)
         _save_agent_reply(
             session, conv, reply, lang, settings, prompt_tokens=pt, completion_tokens=ct
@@ -456,6 +652,7 @@ async def handle_customer_message(
         slot = (decision.slot or "").strip().lower()
         vr = validate_reattempt(target_date or "", slot, base_date=base_date)
         if not vr.ok:
+            conv.pending_action_json = None
             conv.state = ConversationState.OPEN.value
             reply = invalid_date_reply(vr.error_code or "INVALID_DATE", vr.valid_dates, lang)
             _save_agent_reply(
@@ -489,6 +686,16 @@ async def handle_customer_message(
         landmark = (decision.landmark or draft.get("landmark") or "").strip()
         pincode = (decision.pincode or draft.get("pincode") or "").strip()
         city = shipment.address_city
+
+        if not pincode:
+            conv.pending_action_json = {"draft_address": {"line1": line1, "landmark": landmark}}
+            conv.state = ConversationState.OPEN.value
+            reply = address_prompt_reply(lang)
+            _save_agent_reply(
+                session, conv, reply, lang, settings, prompt_tokens=pt, completion_tokens=ct
+            )
+            session.commit()
+            return [reply]
 
         if not is_valid_pincode_format(pincode):
             conv.pending_action_json = {"draft_address": {"line1": line1, "landmark": landmark}}
@@ -592,6 +799,9 @@ async def handle_customer_message(
         return [reply]
 
     # Off-topic / unclear
+    if conv.state == ConversationState.AWAITING_CONFIRMATION.value:
+        conv.pending_action_json = None
+        _transition(conv, ConversationState.OPEN)
     reply = _safe_reply(decision.reply, lang, customer_name, redirect_reply(lang))
     _save_agent_reply(session, conv, reply, lang, settings, prompt_tokens=pt, completion_tokens=ct)
     session.commit()

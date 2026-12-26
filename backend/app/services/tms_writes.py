@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import Conversation, Outcome, Shipment, Tenant, TimelineEvent, TmsWrite
 from app.domain.masking import redact_pii
+from app.domain.rules import is_valid_awb
 from app.domain.types import ActionType, ConversationState
 from app.integrations.tms_client import (
     TmsAmbiguousWriteError,
@@ -26,12 +30,16 @@ def _utcnow() -> datetime:
 
 
 def endpoint_for_action(awb: str, action: ActionType) -> str:
+    clean_awb = (awb or "").strip()
+    if not is_valid_awb(clean_awb):
+        raise ValueError("Invalid AWB format")
+    safe_awb = quote(clean_awb, safe="")
     return {
-        ActionType.REATTEMPT: f"/v1/shipments/{awb}/reattempt",
-        ActionType.ADDRESS_UPDATE: f"/v1/shipments/{awb}/address",
-        ActionType.PREPAID: f"/v1/shipments/{awb}/payment-mode",
-        ActionType.RTO: f"/v1/shipments/{awb}/rto",
-        ActionType.OPT_OUT: f"/v1/shipments/{awb}/opt-out",
+        ActionType.REATTEMPT: f"/v1/shipments/{safe_awb}/reattempt",
+        ActionType.ADDRESS_UPDATE: f"/v1/shipments/{safe_awb}/address",
+        ActionType.PREPAID: f"/v1/shipments/{safe_awb}/payment-mode",
+        ActionType.RTO: f"/v1/shipments/{safe_awb}/rto",
+        ActionType.OPT_OUT: f"/v1/shipments/{safe_awb}/opt-out",
     }[action]
 
 
@@ -53,6 +61,7 @@ def prepare_write(
             Outcome.action_type == action.value,
         )
     ).scalar_one_or_none()
+    idempotency_key: str
     if outcome is None:
         outcome = Outcome(
             conversation_id=conv.id,
@@ -65,14 +74,28 @@ def prepare_write(
         )
         session.add(outcome)
         session.flush()
+        idempotency_key = f"ndr-{outcome.id}"
     else:
-        existing_write = session.execute(
-            select(TmsWrite).where(TmsWrite.outcome_id == outcome.id)
-        ).scalar_one_or_none()
-        if existing_write is not None:
-            return existing_write
-
-    idempotency_key = f"ndr-{outcome.id}"
+        existing_writes = list(
+            session.execute(
+                select(TmsWrite)
+                .where(TmsWrite.outcome_id == outcome.id)
+                .order_by(TmsWrite.created_at.desc(), TmsWrite.id.desc())
+            ).scalars()
+        )
+        latest = existing_writes[0] if existing_writes else None
+        if latest is not None:
+            if latest.status == "failed_permanent" and latest.payload_json != payload:
+                canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+                digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:8]
+                idempotency_key = f"ndr-{outcome.id}-r{len(existing_writes)}-{digest}"
+                outcome.payload_json = payload
+                outcome.status = "confirmed"
+                outcome.confirmed_at = _utcnow()
+            else:
+                return latest
+        else:
+            idempotency_key = f"ndr-{outcome.id}"
     write = TmsWrite(
         outcome_id=outcome.id,
         tenant_id=conv.tenant_id,
@@ -111,6 +134,8 @@ async def execute_write(
     cipher: FieldCipher,
     *,
     inline: bool = False,
+    allow_stale_in_flight: bool = False,
+    retry_on_failure: bool = False,
 ) -> tuple[bool, dict[str, Any] | None, str | None]:
     """Execute a prepared TmsWrite against the TMS using its persisted idempotency key.
 
@@ -123,6 +148,12 @@ async def execute_write(
         return False, None, "permanent"
     if write.status == "succeeded":
         return True, write.response_json, None
+    if write.status == "failed_permanent":
+        return False, None, "permanent"
+    if write.status == "unresolved":
+        return False, None, "unresolved"
+    if write.status == "in_flight" and not allow_stale_in_flight:
+        return False, None, "retry_scheduled"
 
     tenant = session.get(Tenant, write.tenant_id)
     conv = session.get(Conversation, write.conversation_id)
@@ -152,8 +183,12 @@ async def execute_write(
         write.last_status_code = exc.status_code
         write.last_error = redact_pii(str(exc))[:500]
         outcome.status = "failed_unresolved"
-        conv.state = ConversationState.HUMAN.value
-        conv.unresolved_reason = f"TMS rejected write: {exc.code or exc.status_code}"
+        if outcome.action_type == ActionType.OPT_OUT.value:
+            conv.state = ConversationState.OPTED_OUT.value
+            conv.unresolved_reason = f"TMS opt-out rejected: {exc.code or exc.status_code}"
+        else:
+            conv.state = ConversationState.HUMAN.value
+            conv.unresolved_reason = f"TMS rejected write: {exc.code or exc.status_code}"
         session.add(
             TimelineEvent(
                 tenant_id=write.tenant_id,
@@ -169,12 +204,16 @@ async def execute_write(
     except TmsAmbiguousWriteError as exc:
         write.last_status_code = exc.status_code
         write.last_error = redact_pii(str(exc))[:500]
-        exhausted = inline or write.attempts >= write.max_attempts
+        exhausted = (inline and not retry_on_failure) or write.attempts >= write.max_attempts
         if exhausted:
             write.status = "unresolved"
             outcome.status = "failed_unresolved"
-            conv.state = ConversationState.HUMAN.value
-            conv.unresolved_reason = "TMS write unresolved; manual verification required"
+            if outcome.action_type == ActionType.OPT_OUT.value:
+                conv.state = ConversationState.OPTED_OUT.value
+                conv.unresolved_reason = "TMS opt-out unresolved; manual sync required"
+            else:
+                conv.state = ConversationState.HUMAN.value
+                conv.unresolved_reason = "TMS write unresolved; manual verification required"
             session.add(
                 TimelineEvent(
                     tenant_id=write.tenant_id,
@@ -200,6 +239,9 @@ async def execute_write(
         backoff = min(300, 10 * (2 ** (write.attempts - 1)))
         write.status = "pending"
         write.next_retry_at = _utcnow() + timedelta(seconds=backoff)
+        if outcome.action_type == ActionType.OPT_OUT.value:
+            conv.state = ConversationState.OPTED_OUT.value
+            conv.unresolved_reason = "TMS opt-out sync pending; retry scheduled"
         session.commit()
         return False, None, "retry_scheduled"
 
@@ -258,19 +300,29 @@ async def recover_pending_writes(
 ) -> int:
     now = _utcnow()
     stale_cutoff = now - timedelta(seconds=stale_after_seconds)
-    pending_ids = list(
+    rows = list(
         session.execute(
-            select(TmsWrite.id)
+            select(TmsWrite.id, TmsWrite.status)
+            .join(Tenant, TmsWrite.tenant_id == Tenant.id)
             .where(
+                Tenant.name.not_like("demo-%"),
                 ((TmsWrite.status == "pending") & (TmsWrite.next_retry_at <= now))
-                | ((TmsWrite.status == "in_flight") & (TmsWrite.updated_at <= stale_cutoff))
+                | ((TmsWrite.status == "in_flight") & (TmsWrite.updated_at <= stale_cutoff)),
             )
             .order_by(TmsWrite.created_at)
             .limit(limit)
-        ).scalars()
+        ).all()
     )
     processed = 0
-    for wid in pending_ids:
-        await execute_write(session, wid, tms_client, cipher, inline=False)
+    for wid, status in rows:
+        await execute_write(
+            session,
+            wid,
+            tms_client,
+            cipher,
+            inline=False,
+            allow_stale_in_flight=(status == "in_flight"),
+            retry_on_failure=True,
+        )
         processed += 1
     return processed

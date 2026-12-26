@@ -3,15 +3,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
+from app.domain.rules import is_valid_awb, is_valid_pincode_format
 from app.domain.types import RequestPriority
 from app.integrations.rate_limiter import KeyedPriorityRateLimiter
 from app.security import hash_secret
 
 logger = logging.getLogger(__name__)
+_WRITE_ENDPOINT_RE = re.compile(
+    r"^/v1/shipments/[A-Za-z0-9_-]{1,64}/(?:reattempt|address|payment-mode|rto|opt-out)$"
+)
 
 
 class TmsError(Exception):
@@ -227,17 +233,23 @@ class TmsClient:
         return data[0] if data else None
 
     async def get_shipment(self, api_key: str, awb: str) -> dict[str, Any]:
+        clean_awb = (awb or "").strip()
+        if not is_valid_awb(clean_awb):
+            raise ValueError("Invalid AWB format")
         return await self._request(
             "GET",
-            f"/v1/shipments/{awb}",
+            f"/v1/shipments/{quote(clean_awb, safe='')}",
             api_key,
             priority=RequestPriority.CHAT,
         )
 
     async def check_pincode(self, api_key: str, pincode: str) -> dict[str, Any]:
+        clean_pin = (pincode or "").strip()
+        if not is_valid_pincode_format(clean_pin):
+            raise ValueError("Invalid pincode format")
         return await self._request(
             "GET",
-            f"/v1/pincodes/{pincode}",
+            f"/v1/pincodes/{clean_pin}",
             api_key,
             priority=RequestPriority.CHAT,
         )
@@ -251,6 +263,8 @@ class TmsClient:
         payload: dict[str, Any],
         idempotency_key: str,
     ) -> dict[str, Any]:
+        if not _WRITE_ENDPOINT_RE.match(endpoint or ""):
+            raise ValueError("Invalid TMS write endpoint")
         return await self._request(
             method,
             endpoint,

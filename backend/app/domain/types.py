@@ -60,6 +60,7 @@ class Intent(StrEnum):
     DENY = "deny"
     ABUSE = "abuse"
     DISCOUNT_OR_REFUND = "discount_or_refund"
+    HUMAN_HELP = "human_help"
     OFF_TOPIC = "off_topic"
     UNCLEAR = "unclear"
 

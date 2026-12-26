@@ -14,30 +14,51 @@ export default function CustomerChatPage() {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const messagesRef = useRef<HTMLDivElement | null>(null);
+  const inFlightRef = useRef(false);
 
   const loadChat = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       const data = await api.getPublicChat(token);
       setChat(data);
       setError(null);
+      setNotFound(false);
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 404
-          ? "This delivery chat link is invalid or expired."
-          : "Unable to load chat right now."
-      );
+      if (err instanceof ApiError && err.status === 404) {
+        setNotFound(true);
+        setError("This delivery chat link is invalid or expired.");
+      } else {
+        setError("Unable to load chat right now.");
+      }
+    } finally {
+      inFlightRef.current = false;
     }
   }, [token]);
 
+  const closed = chat?.state === "opted_out" || chat?.state === "closed_abuse";
+  const resolved = chat?.state === "rescued" || chat?.state === "rto";
+
   useEffect(() => {
     void loadChat();
-    const timer = setInterval(() => void loadChat(), 5000);
-    return () => clearInterval(timer);
   }, [loadChat]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (closed || notFound) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadChat();
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [loadChat, closed, notFound]);
+
+  useEffect(() => {
+    if (messagesRef.current) {
+      messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
+    }
   }, [chat?.messages.length]);
 
   async function handleSend(e: React.FormEvent) {
@@ -56,82 +77,121 @@ export default function CustomerChatPage() {
     }
   }
 
-  const closed =
-    chat?.state === "opted_out" || chat?.state === "closed_abuse";
-
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col bg-slate-100 shadow-lg">
-      <header className="flex items-center justify-between bg-slate-900 px-4 py-3 text-white">
-        <div>
-          <p className="text-sm font-semibold">Dellivery Support</p>
-          {chat && (
-            <p className="font-mono text-[11px] text-slate-300">
-              {chat.awb} · COD ₹{chat.cod_amount}
+    <div className="h-dvh overflow-hidden bg-[#FAFAFA] sm:py-6">
+      <main
+        id="main-content"
+        className="mx-auto flex h-full max-w-md flex-col overflow-hidden bg-white sm:rounded-xl sm:border sm:border-[#E5E5E5]"
+      >
+        <header className="flex shrink-0 items-center justify-between gap-3 bg-[#111111] px-4 py-3.5 text-white">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-semibold tracking-tight">Dellivery Support</h1>
+              {chat?.is_demo && (
+                <span className="rounded border border-white/30 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-white">
+                  Demo
+                </span>
+              )}
+            </div>
+            {chat ? (
+              <p className="mt-0.5 truncate font-mono text-[11px] text-[#A3A3A3]">
+                {chat.awb} · COD ₹{chat.cod_amount}
+              </p>
+            ) : (
+              <p className="mt-0.5 text-[11px] text-[#A3A3A3]">Delivery resolution chat</p>
+            )}
+          </div>
+          {chat && <StatusBadge value={chat.state} />}
+        </header>
+
+        <div
+          ref={messagesRef}
+          aria-live="polite"
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#FAFAFA] p-4"
+        >
+          {!chat && !error && (
+            <p role="status" className="py-12 text-center font-mono text-xs text-[#666666]">
+              Loading your delivery chat...
             </p>
           )}
-        </div>
-        {chat && <StatusBadge value={chat.state} />}
-      </header>
-
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
-        {!chat && !error && (
-          <p className="py-10 text-center text-sm text-slate-500">Loading your delivery chat...</p>
-        )}
-        {error && (
-          <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 ring-1 ring-inset ring-rose-200">
-            {error}
-          </div>
-        )}
-        {chat?.messages.map((m) => {
-          const isCustomer = m.role === "customer";
-          return (
-            <div key={m.id} className={`flex ${isCustomer ? "justify-end" : "justify-start"}`}>
-              <div
-                className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
-                  isCustomer
-                    ? "rounded-br-sm bg-emerald-600 text-white"
-                    : "rounded-bl-sm bg-white text-slate-900"
-                }`}
-              >
-                <p className="whitespace-pre-wrap break-words">{m.text}</p>
-                <p
-                  className={`mt-1 text-right text-[10px] ${
-                    isCustomer ? "text-emerald-100" : "text-slate-400"
+          {error && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-md border border-[#991B1B]/30 bg-[#FEF2F2] px-3 py-2.5 text-xs text-[#991B1B]"
+            >
+              <span>{error}</span>
+              {!notFound && (
+                <button
+                  type="button"
+                  onClick={() => void loadChat()}
+                  className="shrink-0 rounded border border-[#991B1B]/40 bg-white px-2.5 py-1 text-[11px] font-medium text-[#991B1B] hover:bg-[#FEF2F2]"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+          {chat?.messages.map((m) => {
+            const isCustomer = m.role === "customer";
+            const isSystem = m.role === "system";
+            if (isSystem) {
+              return (
+                <div key={m.id} className="text-center">
+                  <span className="inline-block rounded border border-[#E5E5E5] bg-white px-3 py-1 font-mono text-[11px] text-[#525252]">
+                    {m.text}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div key={m.id} className={`flex ${isCustomer ? "justify-end" : "justify-start"}`}>
+                <div
+                  className={`max-w-[85%] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed ${
+                    isCustomer
+                      ? "bg-[#111111] text-white"
+                      : "border border-[#E5E5E5] bg-white text-[#111111]"
                   }`}
                 >
-                  {formatTime(m.created_at)}
-                </p>
+                  <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                  <p
+                    className={`mt-1.5 text-right font-mono text-[10px] ${
+                      isCustomer ? "text-[#A3A3A3]" : "text-[#666666]"
+                    }`}
+                  >
+                    {formatTime(m.created_at)}
+                  </p>
+                </div>
               </div>
-            </div>
-          );
-        })}
-        <div ref={bottomRef} />
-      </div>
+            );
+          })}
+        </div>
 
-      <form
-        onSubmit={handleSend}
-        className="flex gap-2 border-t border-slate-200 bg-white p-3"
-      >
-        <input
-          type="text"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          disabled={!chat || closed || sending}
-          placeholder={
-            closed
-              ? "This chat is closed"
-              : "Type in English, Hindi, Hinglish, or Tamil..."
-          }
-          className="flex-1 rounded-full border border-slate-300 px-4 py-2 text-sm outline-none focus:border-slate-900 disabled:bg-slate-100"
-        />
-        <button
-          type="submit"
-          disabled={!chat || closed || sending || !text.trim()}
-          className="rounded-full bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-        >
-          {sending ? "..." : "Send"}
-        </button>
-      </form>
-    </main>
+        <div className="shrink-0 border-t border-[#E5E5E5] bg-white">
+          {resolved && !closed && (
+            <p className="border-b border-[#E5E5E5] bg-[#FAFAFA] px-4 py-1.5 text-[11px] text-[#525252]">
+              This request is confirmed. Send a message if you still need help.
+            </p>
+          )}
+          <form onSubmit={handleSend} className="flex gap-2 p-3">
+            <input
+              type="text"
+              aria-label="Message"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              disabled={!chat || closed || sending}
+              placeholder={closed ? "This chat is closed" : "Reply in EN, HI, Hinglish, or TA"}
+              className="min-h-[42px] flex-1 rounded-md border border-[#D4D4D4] bg-white px-3.5 py-2 text-sm text-[#111111] placeholder:text-[#737373] focus:border-[#111111] focus:outline-none disabled:bg-[#FAFAFA]"
+            />
+            <button
+              type="submit"
+              disabled={!chat || closed || sending || !text.trim()}
+              className="min-h-[42px] rounded-md bg-[#111111] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#262626] disabled:opacity-40"
+            >
+              {sending ? "..." : "Send"}
+            </button>
+          </form>
+        </div>
+      </main>
+    </div>
   );
 }
