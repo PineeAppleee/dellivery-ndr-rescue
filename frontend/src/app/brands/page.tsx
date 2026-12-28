@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { DemoBanner } from "@/components/DemoBanner";
+import { LoadingScreen, useAuthSession } from "@/components/LoadingScreen";
 import { LoginForm } from "@/components/LoginForm";
 import { NavBar } from "@/components/NavBar";
 import { formatAction, formatLang } from "@/components/StatusBadge";
 import { api, ApiError } from "@/lib/api";
-import type { BrandConfig, User } from "@/lib/types";
+import type { BrandConfig } from "@/lib/types";
 
 const ALL_ACTIONS = ["reattempt", "address_update", "prepaid", "rto"];
 const ALL_LANGS = ["en", "hinglish", "hi", "ta"];
@@ -20,20 +21,11 @@ function serializeBrand(b: BrandConfig): string {
 }
 
 export default function BrandsPage() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
+  const { user, setUser, authChecked, authError, retryAuth } = useAuthSession();
   const [brands, setBrands] = useState<BrandConfig[]>([]);
   const [snapshots, setSnapshots] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-
-  useEffect(() => {
-    api
-      .me()
-      .then((u) => setUser(u))
-      .catch(() => setUser(null))
-      .finally(() => setAuthChecked(true));
-  }, []);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -55,7 +47,7 @@ export default function BrandsPage() {
         text: err instanceof Error ? err.message : "Failed to load brands",
       });
     }
-  }, [user]);
+  }, [user, setUser]);
 
   useEffect(() => {
     void load();
@@ -92,14 +84,7 @@ export default function BrandsPage() {
   }
 
   if (!authChecked) {
-    return (
-      <main
-        id="main-content"
-        className="flex min-h-screen items-center justify-center bg-white font-mono text-xs text-[#666666]"
-      >
-        Loading...
-      </main>
-    );
+    return <LoadingScreen error={authError} onRetry={retryAuth} />;
   }
   if (!user) return <LoginForm onLogin={setUser} />;
 

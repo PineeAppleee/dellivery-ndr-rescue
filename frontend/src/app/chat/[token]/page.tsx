@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StatusBadge, formatTime } from "@/components/StatusBadge";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, isWakeableError } from "@/lib/api";
 import type { PublicChat } from "@/lib/types";
 
 const LANGUAGE_OPTIONS: { code: string; label: string }[] = [
@@ -23,6 +23,7 @@ export default function CustomerChatPage() {
   const [switchingLang, setSwitchingLang] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [slowLoad, setSlowLoad] = useState(false);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef(false);
 
@@ -34,10 +35,13 @@ export default function CustomerChatPage() {
       setChat(data);
       setError(null);
       setNotFound(false);
+      setSlowLoad(false);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         setNotFound(true);
         setError("This delivery chat link is invalid or expired.");
+      } else if (isWakeableError(err)) {
+        setError("Server is waking up — retrying automatically...");
       } else {
         setError("Unable to load chat right now.");
       }
@@ -45,6 +49,12 @@ export default function CustomerChatPage() {
       inFlightRef.current = false;
     }
   }, [token]);
+
+  useEffect(() => {
+    if (chat || notFound || error) return;
+    const t = setTimeout(() => setSlowLoad(true), 3000);
+    return () => clearTimeout(t);
+  }, [chat, notFound, error]);
 
   const closed = chat?.state === "opted_out" || chat?.state === "closed_abuse";
   const resolved = chat?.state === "rescued" || chat?.state === "rto";
@@ -170,9 +180,16 @@ export default function CustomerChatPage() {
           className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#FAFAFA] p-4"
         >
           {!chat && !error && (
-            <p role="status" className="py-12 text-center font-mono text-xs text-[#666666]">
-              Loading your delivery chat...
-            </p>
+            <div role="status" className="py-12 text-center">
+              <p className="font-mono text-xs text-[#666666] motion-safe:animate-pulse">
+                {slowLoad ? "Waking up server..." : "Loading your delivery chat..."}
+              </p>
+              {slowLoad && (
+                <p className="mx-auto mt-2 max-w-[260px] text-xs leading-relaxed text-[#666666]">
+                  Free-tier hosting can take 30–60 seconds to wake up. Thanks for waiting.
+                </p>
+              )}
+            </div>
           )}
           {error && (
             <div

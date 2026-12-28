@@ -94,6 +94,7 @@ def create_app(
         max_retries=cfg.tms_max_retries,
     )
     llm = llm_override or _build_llm(cfg)
+    worker_wake_event = asyncio.Event()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -107,7 +108,14 @@ def create_app(
 
         if start_workers:
             worker_task = asyncio.create_task(
-                run_background_workers(session_factory, tms_client, cipher, cfg, stop_event)
+                run_background_workers(
+                    session_factory,
+                    tms_client,
+                    cipher,
+                    cfg,
+                    stop_event,
+                    wake_event=worker_wake_event,
+                )
             )
         try:
             yield
@@ -131,6 +139,7 @@ def create_app(
     app.state.cipher = cipher
     app.state.tms_client = tms_client
     app.state.llm = llm
+    app.state.worker_wake_event = worker_wake_event
 
     app.add_middleware(
         CORSMiddleware,
@@ -206,6 +215,10 @@ def create_app(
         token = request_id_ctx.set(req_id)
         try:
             resp = await call_next(request)
+            if request.method in ("POST", "PATCH") and request.url.path.startswith(
+                ("/v1/chat", "/webhooks", "/api/eval", "/v1/auth/demo")
+            ):
+                worker_wake_event.set()
             resp.headers["X-Request-ID"] = req_id
             resp.headers["X-Content-Type-Options"] = "nosniff"
             resp.headers["X-Frame-Options"] = "DENY"

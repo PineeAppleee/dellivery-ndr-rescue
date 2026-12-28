@@ -7,7 +7,8 @@ import respx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import TmsWrite
+from app.config import Settings
+from app.db.models import Shipment, TmsWrite
 from app.domain.types import ActionType, ConversationState
 from app.integrations.rate_limiter import KeyedPriorityRateLimiter
 from app.integrations.tms_client import TmsClient
@@ -160,3 +161,37 @@ def test_duplicate_ndr_ingest_creates_single_conversation(
     conv2, created2 = ingest_ndr_event(db_session, tenant, ev, cipher)
     assert created1 and not created2
     assert conv1.id == conv2.id
+
+
+def test_has_active_worker_tasks_allows_idle_neon_sleep(
+    db_session: Session, cipher: FieldCipher, test_settings: Settings
+) -> None:
+    from app.services.demo import create_demo_workspace
+    from app.workers.runner import has_active_worker_tasks
+
+    assert has_active_worker_tasks(db_session) is False
+
+    # Demo workspace open conversations must not keep Neon awake indefinitely
+    create_demo_workspace(db_session, cipher, test_settings)
+    assert has_active_worker_tasks(db_session) is False
+
+    # Real open conversation keeps fast polling enabled until resolved
+    tenant = get_or_create_tenant(db_session, "real-idle-check", cipher, name="real-pilot")
+    conv, _ = ingest_ndr_event(db_session, tenant, _sample_event("DLVREAL1", "NDRREAL1"), cipher)
+    assert has_active_worker_tasks(db_session) is True
+
+    conv.state = ConversationState.RESCUED.value
+    db_session.commit()
+    assert has_active_worker_tasks(db_session) is False
+
+    # Pending TMS write immediately triggers fast recovery polling
+    shipment = db_session.get(Shipment, conv.shipment_id)
+    assert shipment is not None
+    prepare_write(
+        db_session,
+        conv,
+        shipment,
+        ActionType.REATTEMPT,
+        {"date": "2026-12-26", "slot": "morning", "note": "test"},
+    )
+    assert has_active_worker_tasks(db_session) is True

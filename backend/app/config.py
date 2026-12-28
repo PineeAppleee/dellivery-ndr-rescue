@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     enable_reminders: bool = True
     reminder_delay_minutes: int = 30
     handover_delay_minutes: int = 60
+    worker_idle_poll_seconds: int = Field(default=1800, ge=5, le=3600)
     data_retention_days: int = 30
 
     max_request_body_bytes: int = 65536

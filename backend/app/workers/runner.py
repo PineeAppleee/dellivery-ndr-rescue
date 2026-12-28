@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.db.models import Conversation, Message, Tenant, TimelineEvent
+from app.db.models import Conversation, Message, Tenant, TimelineEvent, TmsWrite
 from app.domain.templates import handover_no_reply, normalize_lang, reminder_reply
 from app.domain.types import ConversationState
 from app.integrations.tms_client import TmsClient, TmsError
@@ -176,12 +176,62 @@ async def poll_tenant_ndrs(
     return ingested
 
 
+def has_active_worker_tasks(session: Session) -> bool:
+    """Return True if real pending writes or open non-demo conversations need fast polling."""
+    pending_write = session.execute(
+        select(TmsWrite.id).where(TmsWrite.status.in_(("pending", "in_flight"))).limit(1)
+    ).first()
+    if pending_write is not None:
+        return True
+    active_conv = session.execute(
+        select(Conversation.id)
+        .join(Tenant, Conversation.tenant_id == Tenant.id)
+        .where(
+            Tenant.name.not_like("demo-%"),
+            Conversation.human_takeover.is_(False),
+            Conversation.state.in_(
+                (ConversationState.OPEN.value, ConversationState.AWAITING_CONFIRMATION.value)
+            ),
+        )
+        .limit(1)
+    ).first()
+    return active_conv is not None
+
+
+async def _wait_for_next_tick(
+    stop_event: asyncio.Event,
+    wake_event: asyncio.Event | None,
+    timeout: float,
+) -> None:
+    if wake_event is None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop_event.wait(), timeout=timeout)
+        return
+    stop_task = asyncio.create_task(stop_event.wait())
+    wake_task = asyncio.create_task(wake_event.wait())
+    try:
+        done, pending = await asyncio.wait(
+            (stop_task, wake_task),
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        if wake_task in done:
+            wake_event.clear()
+    finally:
+        for task in (stop_task, wake_task):
+            if not task.done():
+                task.cancel()
+
+
 async def run_background_workers(
     session_factory: sessionmaker[Session],
     tms_client: TmsClient,
     cipher: FieldCipher,
     settings: Settings,
     stop_event: asyncio.Event,
+    wake_event: asyncio.Event | None = None,
 ) -> None:
     if settings.default_tms_api_key:
         with session_factory() as s:
@@ -194,9 +244,11 @@ async def run_background_workers(
     last_demo_cleanup = 0.0
     while not stop_event.is_set():
         now_mono = asyncio.get_running_loop().time()
+        active_work = False
         try:
             with session_factory() as s:
                 await recover_pending_writes(s, tms_client, cipher)
+                active_work = has_active_worker_tasks(s)
         except Exception:
             logger.exception("recover_pending_writes_failed")
 
@@ -233,5 +285,12 @@ async def run_background_workers(
             except Exception:
                 logger.exception("poll_ndrs_failed")
 
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(stop_event.wait(), timeout=5.0)
+        if active_work:
+            wait_seconds = 5.0
+        elif settings.enable_poller:
+            wait_seconds = float(
+                min(settings.poll_interval_seconds, settings.worker_idle_poll_seconds)
+            )
+        else:
+            wait_seconds = float(settings.worker_idle_poll_seconds)
+        await _wait_for_next_tick(stop_event, wake_event, wait_seconds)

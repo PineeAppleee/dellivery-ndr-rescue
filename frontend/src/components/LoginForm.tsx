@@ -7,6 +7,9 @@ import { BrandMark } from "./NavBar";
 
 function humanizeAuthError(err: unknown): string {
   if (err instanceof ApiError) {
+    if (err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504) {
+      return "The server is waking up (free-tier cold start). Please wait a few seconds and try again.";
+    }
     if (err.status >= 500) {
       return "Service temporarily unavailable. Please try again in a moment.";
     }

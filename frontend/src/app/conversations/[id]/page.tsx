@@ -4,19 +4,19 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DemoBanner } from "@/components/DemoBanner";
+import { LoadingScreen, useAuthSession } from "@/components/LoadingScreen";
 import { LoginForm } from "@/components/LoginForm";
 import { NavBar } from "@/components/NavBar";
 import { LangBadge, StatusBadge, formatReason, formatTime } from "@/components/StatusBadge";
 import { api, ApiError } from "@/lib/api";
-import type { ConversationDetail, User } from "@/lib/types";
+import type { ConversationDetail } from "@/lib/types";
 
 export default function ConversationDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const convId = params.id;
 
-  const [user, setUser] = useState<User | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
+  const { user, setUser, authChecked, authError, retryAuth } = useAuthSession();
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [replyText, setReplyText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -25,14 +25,6 @@ export default function ConversationDetailPage() {
   const inFlightRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const prevMsgCountRef = useRef(0);
-
-  useEffect(() => {
-    api
-      .me()
-      .then((u) => setUser(u))
-      .catch(() => setUser(null))
-      .finally(() => setAuthChecked(true));
-  }, []);
 
   const loadDetail = useCallback(async () => {
     if (!user || !convId || inFlightRef.current) return;
@@ -50,7 +42,7 @@ export default function ConversationDetailPage() {
     } finally {
       inFlightRef.current = false;
     }
-  }, [user, convId]);
+  }, [user, convId, setUser]);
 
   useEffect(() => {
     if (!user) return;
@@ -118,14 +110,7 @@ export default function ConversationDetailPage() {
   }
 
   if (!authChecked) {
-    return (
-      <main
-        id="main-content"
-        className="flex min-h-screen items-center justify-center bg-white font-mono text-xs text-[#666666]"
-      >
-        Loading...
-      </main>
-    );
+    return <LoadingScreen error={authError} onRetry={retryAuth} />;
   }
   if (!user) {
     return <LoginForm onLogin={setUser} />;

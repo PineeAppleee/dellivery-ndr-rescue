@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DemoBanner } from "@/components/DemoBanner";
 import { Homepage } from "@/components/Homepage";
+import { useAuthSession } from "@/components/LoadingScreen";
 import { MetricsCards } from "@/components/MetricsCards";
 import { NavBar } from "@/components/NavBar";
 import {
@@ -14,11 +15,10 @@ import {
   formatTime,
 } from "@/components/StatusBadge";
 import { api, ApiError } from "@/lib/api";
-import type { ConversationListItem, Metrics, User } from "@/lib/types";
+import type { ConversationListItem, Metrics } from "@/lib/types";
 
 export default function ConsoleHomePage() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
+  const { user, setUser } = useAuthSession();
 
   const [items, setItems] = useState<ConversationListItem[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
@@ -34,17 +34,13 @@ export default function ConsoleHomePage() {
   const inFlightRef = useRef(false);
 
   useEffect(() => {
+    void fetch("/health").catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 250);
     return () => clearTimeout(t);
   }, [query]);
-
-  useEffect(() => {
-    api
-      .me()
-      .then((u) => setUser(u))
-      .catch(() => setUser(null))
-      .finally(() => setAuthChecked(true));
-  }, []);
 
   const loadData = useCallback(
     async (manual = false) => {
@@ -76,7 +72,7 @@ export default function ConsoleHomePage() {
         if (manual) setLoading(false);
       }
     },
-    [user, stateFilter, langFilter, reasonFilter, debouncedQuery]
+    [user, setUser, stateFilter, langFilter, reasonFilter, debouncedQuery]
   );
 
   useEffect(() => {
@@ -99,17 +95,6 @@ export default function ConsoleHomePage() {
     setUser(null);
     setItems([]);
     setMetrics(null);
-  }
-
-  if (!authChecked) {
-    return (
-      <main
-        id="main-content"
-        className="flex min-h-screen items-center justify-center bg-white font-mono text-xs text-[#666666]"
-      >
-        Loading...
-      </main>
-    );
   }
 
   if (!user) {
